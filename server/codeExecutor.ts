@@ -648,3 +648,625 @@ export async function executeCodeOnServer(
     runtimeLabel: lang.toUpperCase(),
   };
 }
+
+export interface BatchTestCaseOutput {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  timedOut: boolean;
+}
+
+export interface BatchCodeEvalResult {
+  compileError?: string;
+  runtimeLabel: string;
+  durationMs: number;
+  results: BatchTestCaseOutput[];
+}
+
+const RUNTIME_LABELS_BATCH: Record<string, string> = {
+  c: 'C (GCC)',
+  cpp: 'C++ (GCC)',
+  python: 'Python 3',
+  bash: 'Bash',
+  sql: 'SQLite 3',
+  javascript: 'Node.js',
+  rust: 'Rust (rustc)',
+  go: 'Go',
+};
+
+export async function executeBatchTestCasesOnServer(
+  rawLanguage: string,
+  code: string,
+  testCases: Array<{ input: string }>
+): Promise<BatchCodeEvalResult> {
+  const startTime = performance.now();
+  const lang = normalizeCodeLanguage(rawLanguage);
+  const runtimeLabel = RUNTIME_LABELS_BATCH[lang] || lang.toUpperCase();
+  const boundedCases = testCases.slice(0, 20);
+
+  const canC = lang === 'c' && hasBinary('gcc');
+  const canCpp = lang === 'cpp' && hasBinary('g++');
+  const canPy = lang === 'python' && hasBinary('python3');
+  const canBash = lang === 'bash' && hasBinary('bash');
+  const canSql = lang === 'sql' && hasBinary('python3');
+  const canJs = lang === 'javascript' && hasBinary('node');
+
+  if (canC || canCpp || canPy || canBash || canSql || canJs) {
+    const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aether-batch-'));
+    try {
+      let execCmd = '';
+      let execArgs: string[] = [];
+
+      if (canC || canCpp) {
+        const compiler = canCpp ? 'g++' : 'gcc';
+        const srcFile = path.join(tmpDir, canCpp ? 'main.cpp' : 'main.c');
+        const binFile = path.join(tmpDir, 'main');
+        await fs.promises.writeFile(srcFile, code, 'utf8');
+        const compileArgs = canCpp
+          ? ['-std=c++20', '-O2', '-w', srcFile, '-o', binFile]
+          : ['-std=c11', '-O2', '-w', srcFile, '-lm', '-o', binFile];
+
+        const compRes = await runSubprocess(compiler, compileArgs, {
+          cwd: tmpDir,
+          timeoutMs: COMPILE_TIMEOUT_MS,
+        });
+        if (compRes.timedOut || compRes.code !== 0) {
+          return {
+            compileError: compRes.timedOut
+              ? 'Compilation timed out.'
+              : compRes.stderr.trim() || compRes.stdout.trim() || 'Compilation failed.',
+            runtimeLabel,
+            durationMs: Math.round(performance.now() - startTime),
+            results: [],
+          };
+        }
+        execCmd = binFile;
+        execArgs = [];
+      } else if (canSql) {
+        const runnerPath = path.join(tmpDir, 'sql_runner.py');
+        await fs.promises.writeFile(runnerPath, PYTHON_SQLITE_RUNNER, 'utf8');
+        execCmd = 'python3';
+        execArgs = ['-u', '-B', runnerPath];
+      } else if (canPy) {
+        const srcFile = path.join(tmpDir, 'main.py');
+        await fs.promises.writeFile(srcFile, code, 'utf8');
+        execCmd = 'python3';
+        execArgs = ['-u', '-B', srcFile];
+      } else if (canBash) {
+        const srcFile = path.join(tmpDir, 'main.sh');
+        await fs.promises.writeFile(srcFile, code, 'utf8');
+        execCmd = 'bash';
+        execArgs = ['--noprofile', '--norc', srcFile];
+      } else {
+        const srcFile = path.join(tmpDir, 'main.js');
+        await fs.promises.writeFile(srcFile, code, 'utf8');
+        execCmd = 'node';
+        execArgs = [srcFile];
+      }
+
+      const results: BatchTestCaseOutput[] = [];
+      for (const tc of boundedCases) {
+        const stdinText = canSql ? `${tc.input ? `${tc.input}\n` : ''}${code}` : tc.input || '';
+        const execRes = await runSubprocess(execCmd, execArgs, {
+          cwd: tmpDir,
+          stdin: stdinText,
+          timeoutMs: 4500,
+        });
+        results.push({
+          stdout: execRes.stdout,
+          stderr: execRes.timedOut
+            ? 'Time limit exceeded (4.5s)'
+            : execRes.stderr.trim() || (execRes.signal ? `Terminated by signal: ${execRes.signal}` : ''),
+          exitCode: execRes.code ?? (execRes.signal || execRes.timedOut ? 1 : 0),
+          timedOut: execRes.timedOut,
+        });
+      }
+
+      return {
+        runtimeLabel,
+        durationMs: Math.round(performance.now() - startTime),
+        results,
+      };
+    } finally {
+      fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {
+        // ignore cleanup error
+      });
+    }
+  }
+
+  // Fallback for remote languages (Rust, Go) via existing server execution cascade
+  const results: BatchTestCaseOutput[] = [];
+  for (const tc of boundedCases) {
+    const res = await executeCodeOnServer(lang, code, tc.input || '');
+    if (results.length === 0 && res.status === 'error' && !res.stdout && /compilation failed|error\[E/i.test(res.stderr)) {
+      return {
+        compileError: res.stderr,
+        runtimeLabel: res.runtimeLabel,
+        durationMs: Math.round(performance.now() - startTime),
+        results: [],
+      };
+    }
+    results.push({
+      stdout: res.stdout,
+      stderr: res.stderr,
+      exitCode: res.status === 'success' ? 0 : 1,
+      timedOut: /timed out/i.test(res.stderr),
+    });
+  }
+
+  return {
+    runtimeLabel,
+    durationMs: Math.round(performance.now() - startTime),
+    results,
+  };
+}
+
+// ============================================================================
+// Interactive Streaming PTY Session Manager (VS Code-Grade Live Terminal I/O)
+// ============================================================================
+const PYTHON_PTY_SUPERVISOR = String.raw`
+import errno, os, pty, select, signal, subprocess, sys, termios
+
+cmd = sys.argv[1:]
+if not cmd:
+    sys.exit(1)
+
+master_fd, slave_fd = pty.openpty()
+try:
+    attrs = termios.tcgetattr(slave_fd)
+    attrs[3] = attrs[3] & ~termios.ECHO
+    termios.tcsetattr(slave_fd, termios.TCSANOW, attrs)
+except Exception:
+    pass
+
+proc = subprocess.Popen(
+    cmd,
+    stdin=slave_fd,
+    stdout=slave_fd,
+    stderr=slave_fd,
+    start_new_session=True,
+    close_fds=True,
+)
+os.close(slave_fd)
+
+stdin_fd = sys.stdin.fileno()
+stdout_fd = sys.stdout.fileno()
+stdin_open = True
+
+def handle_term(signum, frame):
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    sys.exit(130)
+
+signal.signal(signal.SIGTERM, handle_term)
+signal.signal(signal.SIGINT, handle_term)
+
+try:
+    while True:
+        watch = [master_fd] + ([stdin_fd] if stdin_open else [])
+        try:
+            rlist, _, _ = select.select(watch, [], [], 0.05)
+        except InterruptedError:
+            continue
+
+        if master_fd in rlist:
+            try:
+                data = os.read(master_fd, 4096)
+                if not data:
+                    break
+                os.write(stdout_fd, data)
+            except OSError as e:
+                if e.errno in (errno.EIO, errno.EBADF):
+                    break
+                raise
+
+        if stdin_open and stdin_fd in rlist:
+            try:
+                inp = os.read(stdin_fd, 4096)
+                if not inp:
+                    stdin_open = False
+                    try:
+                        os.write(master_fd, b'\x04')
+                    except OSError:
+                        pass
+                else:
+                    os.write(master_fd, inp)
+            except OSError:
+                stdin_open = False
+
+        if proc.poll() is not None:
+            while True:
+                try:
+                    r2, _, _ = select.select([master_fd], [], [], 0.02)
+                    if not r2:
+                        break
+                    rem = os.read(master_fd, 4096)
+                    if not rem:
+                        break
+                    os.write(stdout_fd, rem)
+                except OSError:
+                    break
+            break
+finally:
+    try:
+        os.close(master_fd)
+    except OSError:
+        pass
+    if proc.poll() is None:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    rc = proc.wait()
+    sys.exit(rc if rc is not None and rc >= 0 else 1)
+`;
+
+export interface InteractiveSessionEvent {
+  type: 'ready' | 'stdout' | 'stderr' | 'exit';
+  sessionId?: string;
+  runtimeLabel?: string;
+  command?: string;
+  interactive?: boolean;
+  data?: string;
+  exitCode?: number;
+  durationMs?: number;
+}
+
+interface ManagedInteractiveSession {
+  id: string;
+  child: ReturnType<typeof spawn> | null;
+  tmpDir: string | null;
+  cleanedUp: boolean;
+  totalBytes: number;
+  maxTimer: ReturnType<typeof setTimeout> | null;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  cleanup: () => void;
+}
+
+const activeInteractiveSessions = new Map<string, ManagedInteractiveSession>();
+const MAX_ACTIVE_INTERACTIVE_SESSIONS = 24;
+const SESSION_MAX_RUNTIME_MS = 90_000;
+const SESSION_IDLE_TIMEOUT_MS = 55_000;
+const SESSION_MAX_OUTPUT_BYTES = 256 * 1024;
+
+function generateSessionId(): string {
+  return `tty_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export function writeToInteractiveCodeSession(
+  sessionId: string,
+  payload: { data?: string; eof?: boolean }
+): boolean {
+  const session = activeInteractiveSessions.get(sessionId);
+  if (!session || session.cleanedUp || !session.child?.stdin) return false;
+
+  if (session.idleTimer) {
+    clearTimeout(session.idleTimer);
+    session.idleTimer = setTimeout(() => {
+      session.cleanup();
+    }, SESSION_IDLE_TIMEOUT_MS);
+  }
+
+  try {
+    if (payload.eof) {
+      session.child.stdin.write('\x04');
+      session.child.stdin.end();
+      return true;
+    }
+    if (typeof payload.data === 'string' && payload.data.length > 0) {
+      session.child.stdin.write(payload.data);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function killInteractiveCodeSession(sessionId: string): boolean {
+  const session = activeInteractiveSessions.get(sessionId);
+  if (!session) return false;
+  session.cleanup();
+  return true;
+}
+
+export async function startInteractiveCodeSession(
+  rawLanguage: string,
+  code: string,
+  onEvent: (ev: InteractiveSessionEvent) => void
+): Promise<{ sessionId: string; cancel: () => void }> {
+  const startTime = performance.now();
+  const lang = normalizeCodeLanguage(rawLanguage);
+  const runtimeLabel = RUNTIME_LABELS_BATCH[lang] || lang.toUpperCase();
+  const sessionId = generateSessionId();
+
+  // Evict oldest session if map is saturated
+  if (activeInteractiveSessions.size >= MAX_ACTIVE_INTERACTIVE_SESSIONS) {
+    const oldestKey = activeInteractiveSessions.keys().next().value;
+    if (oldestKey) {
+      killInteractiveCodeSession(oldestKey);
+    }
+  }
+
+  const canC = lang === 'c' && hasBinary('gcc') && hasBinary('python3');
+  const canCpp = lang === 'cpp' && hasBinary('g++') && hasBinary('python3');
+  const canPy = lang === 'python' && hasBinary('python3');
+  const canBash = lang === 'bash' && hasBinary('bash') && hasBinary('python3');
+  const canJs = lang === 'javascript' && hasBinary('node') && hasBinary('python3');
+
+  const session: ManagedInteractiveSession = {
+    id: sessionId,
+    child: null,
+    tmpDir: null,
+    cleanedUp: false,
+    totalBytes: 0,
+    maxTimer: null,
+    idleTimer: null,
+    cleanup: () => {
+      if (session.cleanedUp) return;
+      session.cleanedUp = true;
+      if (session.maxTimer) {
+        clearTimeout(session.maxTimer);
+        session.maxTimer = null;
+      }
+      if (session.idleTimer) {
+        clearTimeout(session.idleTimer);
+        session.idleTimer = null;
+      }
+      if (session.child) {
+        try {
+          session.child.kill('SIGTERM');
+        } catch {
+          // ignore
+        }
+      }
+      if (session.tmpDir) {
+        const dirToRemove = session.tmpDir;
+        session.tmpDir = null;
+        fs.promises.rm(dirToRemove, { recursive: true, force: true }).catch(() => {
+          // ignore cleanup error
+        });
+      }
+      activeInteractiveSessions.delete(sessionId);
+    },
+  };
+
+  activeInteractiveSessions.set(sessionId, session);
+
+  const launchCommand =
+    lang === 'c'
+      ? 'gcc main.c -lm -o main && ./main'
+      : lang === 'cpp'
+      ? 'g++ -std=c++20 main.cpp -o main && ./main'
+      : lang === 'python'
+      ? 'python3 main.py'
+      : lang === 'bash'
+      ? 'bash main.sh'
+      : lang === 'javascript'
+      ? 'node main.js'
+      : runtimeLabel;
+
+  // One-shot fallback inside stream for non-PTY runtimes (SQL, Rust, Go)
+  if (!canC && !canCpp && !canPy && !canBash && !canJs) {
+    onEvent({
+      type: 'ready',
+      sessionId,
+      runtimeLabel,
+      command: launchCommand,
+      interactive: false,
+    });
+
+    void executeCodeOnServer(lang, code, '')
+      .then((res) => {
+        if (session.cleanedUp) return;
+        if (res.stdout) onEvent({ type: 'stdout', data: res.stdout });
+        if (res.stderr) onEvent({ type: 'stderr', data: res.stderr });
+        onEvent({
+          type: 'exit',
+          exitCode: res.status === 'success' ? 0 : 1,
+          durationMs: res.durationMs,
+          runtimeLabel: res.runtimeLabel,
+        });
+        session.cleanup();
+      })
+      .catch((err) => {
+        if (session.cleanedUp) return;
+        onEvent({
+          type: 'stderr',
+          data: err instanceof Error ? err.message : 'Execution failed.',
+        });
+        onEvent({
+          type: 'exit',
+          exitCode: 1,
+          durationMs: Math.round(performance.now() - startTime),
+          runtimeLabel,
+        });
+        session.cleanup();
+      });
+
+    return { sessionId, cancel: () => session.cleanup() };
+  }
+
+  // Local interactive PTY session
+  onEvent({
+    type: 'ready',
+    sessionId,
+    runtimeLabel,
+    command: launchCommand,
+    interactive: true,
+  });
+
+  void (async () => {
+    try {
+      const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aether-pty-'));
+      if (session.cleanedUp) {
+        fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+        return;
+      }
+      session.tmpDir = tmpDir;
+
+      const supervisorPath = path.join(tmpDir, '__pty_supervisor.py');
+      await fs.promises.writeFile(supervisorPath, PYTHON_PTY_SUPERVISOR, 'utf8');
+
+      let targetCmd: string[] = [];
+      if (canC || canCpp) {
+        const compiler = canCpp ? 'g++' : 'gcc';
+        const srcFile = path.join(tmpDir, canCpp ? 'main.cpp' : 'main.c');
+        const binFile = path.join(tmpDir, 'main');
+        await fs.promises.writeFile(srcFile, code, 'utf8');
+        const compileArgs = canCpp
+          ? ['-std=c++20', '-O2', '-w', srcFile, '-o', binFile]
+          : ['-std=c11', '-O2', '-w', srcFile, '-lm', '-o', binFile];
+
+        const compRes = await runSubprocess(compiler, compileArgs, {
+          cwd: tmpDir,
+          timeoutMs: COMPILE_TIMEOUT_MS,
+        });
+        if (session.cleanedUp) return;
+        if (compRes.timedOut || compRes.code !== 0) {
+          onEvent({
+            type: 'stderr',
+            data: compRes.timedOut
+              ? 'Compilation timed out.'
+              : compRes.stderr.trim() || compRes.stdout.trim() || 'Compilation failed.',
+          });
+          onEvent({
+            type: 'exit',
+            exitCode: compRes.code ?? 1,
+            durationMs: Math.round(performance.now() - startTime),
+            runtimeLabel,
+          });
+          session.cleanup();
+          return;
+        }
+        targetCmd = [binFile];
+      } else if (canPy) {
+        const srcFile = path.join(tmpDir, 'main.py');
+        await fs.promises.writeFile(srcFile, code, 'utf8');
+        targetCmd = ['python3', '-u', '-B', srcFile];
+      } else if (canBash) {
+        const srcFile = path.join(tmpDir, 'main.sh');
+        await fs.promises.writeFile(srcFile, code, 'utf8');
+        targetCmd = ['bash', '--noprofile', '--norc', srcFile];
+      } else {
+        const srcFile = path.join(tmpDir, 'main.js');
+        await fs.promises.writeFile(srcFile, code, 'utf8');
+        targetCmd = ['node', srcFile];
+      }
+
+      if (session.cleanedUp) return;
+
+      const child = spawn('python3', ['-u', '-B', supervisorPath, ...targetCmd], {
+        cwd: tmpDir,
+        env: {
+          ...makeSanitizedEnv(tmpDir),
+          TERM: 'xterm-256color',
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      session.child = child;
+      child.stdin?.on('error', () => {
+        // Ignore broken pipe
+      });
+
+      const resetIdle = () => {
+        if (session.idleTimer) clearTimeout(session.idleTimer);
+        session.idleTimer = setTimeout(() => {
+          if (session.cleanedUp) return;
+          onEvent({ type: 'stderr', data: '\nSession closed after inactivity timeout.\n' });
+          onEvent({
+            type: 'exit',
+            exitCode: 124,
+            durationMs: Math.round(performance.now() - startTime),
+            runtimeLabel,
+          });
+          session.cleanup();
+        }, SESSION_IDLE_TIMEOUT_MS);
+      };
+
+      resetIdle();
+      session.maxTimer = setTimeout(() => {
+        if (session.cleanedUp) return;
+        onEvent({ type: 'stderr', data: '\nExecution stopped after 90s time limit.\n' });
+        onEvent({
+          type: 'exit',
+          exitCode: 124,
+          durationMs: Math.round(performance.now() - startTime),
+          runtimeLabel,
+        });
+        session.cleanup();
+      }, SESSION_MAX_RUNTIME_MS);
+
+      child.stdout?.on('data', (chunk: Buffer) => {
+        if (session.cleanedUp) return;
+        resetIdle();
+        if (session.totalBytes >= SESSION_MAX_OUTPUT_BYTES) return;
+        const remaining = SESSION_MAX_OUTPUT_BYTES - session.totalBytes;
+        const sliced = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+        session.totalBytes += sliced.length;
+        const text = sliced.toString('utf8').replace(/\r\n/g, '\n').replace(/\r/g, '');
+        if (text) {
+          onEvent({ type: 'stdout', data: text });
+        }
+      });
+
+      child.stderr?.on('data', (chunk: Buffer) => {
+        if (session.cleanedUp) return;
+        resetIdle();
+        const text = chunk.toString('utf8').replace(/\r\n/g, '\n').replace(/\r/g, '');
+        if (text) {
+          onEvent({ type: 'stderr', data: text });
+        }
+      });
+
+      child.on('close', (code) => {
+        if (session.cleanedUp) return;
+        onEvent({
+          type: 'exit',
+          exitCode: typeof code === 'number' ? code : 0,
+          durationMs: Math.round(performance.now() - startTime),
+          runtimeLabel,
+        });
+        session.cleanup();
+      });
+
+      child.on('error', (err) => {
+        if (session.cleanedUp) return;
+        onEvent({ type: 'stderr', data: err.message || 'Process launch failed.' });
+        onEvent({
+          type: 'exit',
+          exitCode: 1,
+          durationMs: Math.round(performance.now() - startTime),
+          runtimeLabel,
+        });
+        session.cleanup();
+      });
+    } catch (err) {
+      if (session.cleanedUp) return;
+      onEvent({
+        type: 'stderr',
+        data: err instanceof Error ? err.message : 'Failed to start interactive terminal session.',
+      });
+      onEvent({
+        type: 'exit',
+        exitCode: 1,
+        durationMs: Math.round(performance.now() - startTime),
+        runtimeLabel,
+      });
+      session.cleanup();
+    }
+  })();
+
+  return {
+    sessionId,
+    cancel: () => session.cleanup(),
+  };
+}
+

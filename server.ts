@@ -11,7 +11,13 @@ import {
   safePublicFetch,
   type ToolGroundingSource,
 } from './server/webBrowserTools';
-import { executeCodeOnServer } from './server/codeExecutor';
+import {
+  executeCodeOnServer,
+  executeBatchTestCasesOnServer,
+  startInteractiveCodeSession,
+  writeToInteractiveCodeSession,
+  killInteractiveCodeSession,
+} from './server/codeExecutor';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2401,6 +2407,490 @@ app.post('/api/gemini/synthesize', async (req, res) => {
   }
 });
 
+// Interactive Source FAQ Lab Generator (MCQ, MSQ, T/F, A&R, QnA, Case Study, Coding + 12 Hidden Tests)
+app.post('/api/gemini/faq', async (req, res) => {
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      sources?: unknown;
+      title?: unknown;
+      types?: unknown;
+      count?: unknown;
+      difficultyMix?: unknown;
+      codingLanguage?: unknown;
+      model?: unknown;
+    };
+
+    const rawSources = Array.isArray(body.sources) ? body.sources : [];
+    if (rawSources.length === 0) {
+      return res.status(400).json({ error: 'At least one active source is required to build a Source FAQ.' });
+    }
+
+    const ALLOWED_FAQ_TYPES = ['mcq', 'msq', 'tf', 'ar', 'qna', 'case_study', 'coding'] as const;
+    type FaqType = (typeof ALLOWED_FAQ_TYPES)[number];
+    const allowedTypeSet = new Set<string>(ALLOWED_FAQ_TYPES);
+
+    const requestedTypesRaw = Array.isArray(body.types)
+      ? body.types.map((t) => String(t || '').trim().toLowerCase()).filter((t): t is FaqType => allowedTypeSet.has(t))
+      : [];
+    const selectedTypes: FaqType[] =
+      requestedTypesRaw.length > 0 ? Array.from(new Set(requestedTypesRaw)) : ['mcq', 'msq', 'tf', 'ar', 'qna', 'case_study'];
+
+    const countNum = Number(body.count);
+    const questionCount = Number.isFinite(countNum) ? Math.min(20, Math.max(1, Math.round(countNum))) : 8;
+
+    const rawMix = typeof body.difficultyMix === 'string' ? body.difficultyMix.trim().toLowerCase() : 'balanced';
+    const difficultyMix =
+      rawMix === 'foundation' || rawMix === 'challenge' || rawMix === 'balanced' ? rawMix : 'balanced';
+
+    const rawCodingLang = typeof body.codingLanguage === 'string' ? body.codingLanguage.trim().toLowerCase() : 'auto';
+    const codingLanguage = rawCodingLang || 'auto';
+
+    const titleBase =
+      typeof body.title === 'string' && body.title.trim()
+        ? body.title.trim().slice(0, 100)
+        : 'Source FAQ Assessment';
+
+    const apiKey = resolveApiKey(req);
+    if (!apiKey) {
+      return res.status(401).json({ error: 'Gemini API key is missing.' });
+    }
+
+    const boundedSources = rawSources.slice(0, 120);
+    const maxSourceChars = 190_000;
+    let totalChars = 0;
+    const sourceChunks: string[] = [];
+    const sourceNames: string[] = [];
+    for (let idx = 0; idx < boundedSources.length; idx++) {
+      const s = boundedSources[idx] as { title?: unknown; content?: unknown };
+      const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 200);
+      sourceNames.push(sTitle);
+      const remaining = Math.max(0, maxSourceChars - totalChars);
+      if (remaining === 0) break;
+      const leftCount = Math.max(1, boundedSources.length - idx);
+      const fairSlice = Math.max(2500, Math.floor(remaining / leftCount));
+      const rawStr = String(s?.content || '');
+      const sContent = rawStr.length <= fairSlice ? rawStr : rawStr.slice(0, fairSlice);
+      totalChars += sContent.length;
+      sourceChunks.push(`[Source ${idx + 1}: ${sTitle}]\n${sContent}`);
+    }
+    const combinedSources = sourceChunks.join('\n\n');
+
+    const diffMixInstruction =
+      difficultyMix === 'challenge'
+        ? 'Emphasize HARD & VAST cross-source synthesis questions (~65% hard, ~20% medium, ~15% easy core foundations) — never omit easy core anchors.'
+        : difficultyMix === 'foundation'
+        ? 'Emphasize EASY & foundational concepts first (~50% easy, ~30% medium, ~20% hard vast synthesis) so fundamentals are rock-solid alongside harder synthesis.'
+        : 'Distribute difficulty cleanly across EASY foundational checkpoints (~30%), MEDIUM applied concepts (~35%), and HARD & VAST multi-concept synthesis (~35%).';
+
+    const codingInstruction = selectedTypes.includes('coding')
+      ? `\nCODING QUESTIONS RULES (CRITICAL):
+- For every "coding" item, base the algorithmic problem or data task directly on concepts/algorithms/structures in the sources.
+- Target codingLanguage: ${codingLanguage === 'auto' ? 'Choose the most appropriate executable language among: python, cpp, c, javascript (default python if language-agnostic).' : codingLanguage}.
+- Provide:
+  * "codingTitle": crisp challenge title
+  * "codingLanguage": exact lowercase language id (python | cpp | c | javascript | bash)
+  * "prompt": full problem statement (clear, unambiguous, self-contained)
+  * "inputFormat": exact stdin format description
+  * "outputFormat": exact stdout format description
+  * "operations": 2-5 concise bullet strings describing exact operations the code must perform
+  * "constraints": 2-4 crisp constraint strings
+  * "starterCode": clean template reading from stdin (e.g. sys.stdin / input() or scanf / cin) with a TODO marker
+  * "sampleTestCases": 2 to 3 visible test cases with exact stdin "input", exact stdout "expectedOutput", and short "explanation"
+  * "hiddenTestCases": EXACTLY 12 diverse additional test cases (edge cases, small inputs, boundary cases, typical cases, tricky corner cases) with exact stdin "input" and exact stdout "expectedOutput"
+  * "optimalSolution": complete runnable reference implementation reading strictly from stdin and writing exact formatted output to stdout (NO interactive input prompt strings like input("Enter x: ") — use clean input() or sys.stdin so stdout matches expectedOutput purely!), plus timeComplexity, spaceComplexity, and clear explanation.`
+      : '';
+
+    const faqPrompt =
+      `Generate an interactive Source FAQ & Mastery Lab of EXACTLY ${questionCount} distinct, non-repetitive questions grounded STRICTLY in the provided sources.\n` +
+      `Selected question types to cover proportionally across the ${questionCount} questions: ${selectedTypes.join(', ')}.\n` +
+      `DIFFICULTY & SCOPE COVERAGE:\n` +
+      `- ${diffMixInstruction}\n` +
+      `- Especially for QnA ("qna") and Case Study ("case_study"), span BOTH hard, vast cross-topic architecture/trade-offs AND essential easy core definitions/examples from the sources.\n` +
+      `- STRICT ANTI-DUPLICATION & GROUNDING: Every question must examine a meaningfully distinct topic/angle. NEVER generate near-duplicate questions, reworded copies, or out-of-context trivia absent from the sources.\n\n` +
+      `PER-TYPE FORMATTING RULES:\n` +
+      `1. "mcq": 4 distinct, plausible options; single 0-based "correctIndex" (0..3); grounded "explanation".\n` +
+      `2. "msq": 4 or 5 options where multiple statements can hold true; "correctIndices" array of 0-based indices (typically 2-3 correct options); grounded "explanation".\n` +
+      `3. "tf": crisp, non-trivial statement in "prompt"; "correctBoolean" (true/false); grounded "explanation".\n` +
+      `4. "ar": provide "assertion" (Statement A) and "reason" (Statement R), "options" fixed to exact 4 classic A&R choices:\n` +
+      `   ["Both A and R are true, and R is the correct explanation of A", "Both A and R are true, but R is NOT the correct explanation of A", "A is true, but R is false", "A is false, but R is true"],\n` +
+      `   "correctIndex" (0..3), and "explanation".\n` +
+      `5. "qna": thorough question in "prompt", deep multi-paragraph Markdown/KaTeX "answer", 3-5 concise "keyPoints", and "sourceRef".\n` +
+      `6. "case_study": rich realistic scenario in "casePassage" grounded in source domain, overview "prompt", and 2-3 progressive "subQuestions" (each with "id", "prompt", "answer") progressing from easy core analysis to hard/vast system implications.${codingInstruction}\n\n` +
+      `SOURCES:\n${combinedSources}`;
+
+    const faqSchema = {
+      type: Type.OBJECT,
+      properties: {
+        questions: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              id: { type: Type.STRING },
+              type: { type: Type.STRING, description: 'One of: mcq, msq, tf, ar, qna, case_study, coding' },
+              difficulty: { type: Type.STRING, description: 'One of: easy, medium, hard' },
+              topic: { type: Type.STRING },
+              prompt: { type: Type.STRING },
+              sourceRef: { type: Type.STRING },
+              options: { type: Type.ARRAY, items: { type: Type.STRING } },
+              correctIndex: { type: Type.INTEGER },
+              correctIndices: { type: Type.ARRAY, items: { type: Type.INTEGER } },
+              correctBoolean: { type: Type.BOOLEAN },
+              assertion: { type: Type.STRING },
+              reason: { type: Type.STRING },
+              explanation: { type: Type.STRING },
+              answer: { type: Type.STRING },
+              keyPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+              casePassage: { type: Type.STRING },
+              subQuestions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    prompt: { type: Type.STRING },
+                    answer: { type: Type.STRING },
+                  },
+                  required: ['prompt', 'answer'],
+                },
+              },
+              codingTitle: { type: Type.STRING },
+              codingLanguage: { type: Type.STRING },
+              inputFormat: { type: Type.STRING },
+              outputFormat: { type: Type.STRING },
+              operations: { type: Type.ARRAY, items: { type: Type.STRING } },
+              constraints: { type: Type.ARRAY, items: { type: Type.STRING } },
+              starterCode: { type: Type.STRING },
+              sampleTestCases: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    input: { type: Type.STRING },
+                    expectedOutput: { type: Type.STRING },
+                    explanation: { type: Type.STRING },
+                  },
+                  required: ['input', 'expectedOutput'],
+                },
+              },
+              hiddenTestCases: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    input: { type: Type.STRING },
+                    expectedOutput: { type: Type.STRING },
+                  },
+                  required: ['input', 'expectedOutput'],
+                },
+              },
+              optimalSolution: {
+                type: Type.OBJECT,
+                properties: {
+                  language: { type: Type.STRING },
+                  code: { type: Type.STRING },
+                  timeComplexity: { type: Type.STRING },
+                  spaceComplexity: { type: Type.STRING },
+                  explanation: { type: Type.STRING },
+                },
+                required: ['language', 'code', 'explanation'],
+              },
+            },
+            required: ['type', 'difficulty', 'topic', 'prompt'],
+          },
+        },
+      },
+      required: ['questions'],
+    };
+
+    const faqSystemInstruction =
+      'You are an elite academic assessment architect. Output valid JSON strictly adhering to the responseSchema. Every question must be grounded verbatim or conceptually in the provided sources with zero hallucinations, zero duplicate concepts, and clean Markdown/KaTeX formatting.';
+
+    const requestedModel = typeof body.model === 'string' ? body.model : 'gemini-3.5-flash-lite';
+    const primaryModel = mapServerModel(requestedModel);
+    const candidateModels = buildServerCandidateModels(primaryModel);
+
+    let rawText = '';
+    let modelUsed = primaryModel;
+    const timeoutMs = selectedTypes.includes('coding') || questionCount >= 10 ? 145_000 : 105_000;
+
+    if (vertexKeyCache.get(apiKey) === 'aiplatform') {
+      const vertexRes = await callVertexExpressRest(
+        apiKey,
+        candidateModels[0] || primaryModel,
+        faqPrompt,
+        {
+          systemInstruction: faqSystemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: faqSchema,
+          thinkingConfig: { thinkingLevel: 'MEDIUM' },
+        },
+        {
+          candidateModels,
+          timeoutMs,
+        }
+      );
+      rawText = vertexRes.text;
+      modelUsed = vertexRes.modelUsed;
+    } else {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const result = await generateWithModelFallback(
+        ai,
+        candidateModels[0] || primaryModel,
+        faqPrompt,
+        {
+          systemInstruction: faqSystemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: faqSchema,
+        },
+        {
+          candidateModels,
+          perAttemptTimeoutMs: timeoutMs,
+          thinkingLevelOverride: ThinkingLevel.MEDIUM,
+        }
+      );
+      rawText = (result.response.text || '').trim();
+      modelUsed = result.modelUsed;
+    }
+
+    let parsed: { questions?: Array<Record<string, any>> } = { questions: [] };
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      const match = rawText.match(/\{[\s\S]*\}/);
+      if (match) {
+        parsed = JSON.parse(match[0]);
+      }
+    }
+
+    const DEFAULT_AR_OPTIONS = [
+      'Both A and R are true, and R is the correct explanation of A',
+      'Both A and R are true, but R is NOT the correct explanation of A',
+      'A is true, but R is false',
+      'A is false, but R is true',
+    ];
+
+    const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions.slice(0, questionCount) : [];
+    const normalizedQuestions: Array<Record<string, any>> = [];
+
+    for (let i = 0; i < rawQuestions.length; i++) {
+      const q = rawQuestions[i] || {};
+      const qType = allowedTypeSet.has(String(q.type || '').toLowerCase())
+        ? (String(q.type).toLowerCase() as FaqType)
+        : selectedTypes[i % selectedTypes.length];
+      const qDiff =
+        q.difficulty === 'easy' || q.difficulty === 'medium' || q.difficulty === 'hard'
+          ? q.difficulty
+          : 'medium';
+
+      const baseItem: Record<string, any> = {
+        id: typeof q.id === 'string' && q.id.trim() ? q.id.trim() : `faq-q-${i + 1}`,
+        type: qType,
+        difficulty: qDiff,
+        topic: String(q.topic || `Topic ${i + 1}`).trim(),
+        prompt: String(q.prompt || '').trim(),
+        explanation: typeof q.explanation === 'string' ? q.explanation.trim() : undefined,
+        sourceRef: typeof q.sourceRef === 'string' ? q.sourceRef.trim() : undefined,
+      };
+
+      if (qType === 'mcq') {
+        const opts = Array.isArray(q.options) && q.options.length >= 2
+          ? q.options.map((o: unknown) => String(o)).slice(0, 6)
+          : ['Option A', 'Option B', 'Option C', 'Option D'];
+        const cIdx = Number.isInteger(q.correctIndex)
+          ? Math.max(0, Math.min(opts.length - 1, q.correctIndex))
+          : 0;
+        baseItem.options = opts;
+        baseItem.correctIndex = cIdx;
+      } else if (qType === 'msq') {
+        const opts = Array.isArray(q.options) && q.options.length >= 2
+          ? q.options.map((o: unknown) => String(o)).slice(0, 6)
+          : ['Statement A', 'Statement B', 'Statement C', 'Statement D'];
+        const indices = Array.isArray(q.correctIndices)
+          ? Array.from(
+              new Set(
+                q.correctIndices
+                  .map((n: unknown) => Number(n))
+                  .filter((n: number) => Number.isInteger(n) && n >= 0 && n < opts.length)
+              )
+            )
+          : [0];
+        baseItem.options = opts;
+        baseItem.correctIndices = indices.length > 0 ? indices : [0];
+      } else if (qType === 'tf') {
+        baseItem.correctBoolean = typeof q.correctBoolean === 'boolean' ? q.correctBoolean : true;
+      } else if (qType === 'ar') {
+        baseItem.assertion = String(q.assertion || q.prompt || '').trim();
+        baseItem.reason = String(q.reason || '').trim();
+        if (!baseItem.prompt) {
+          baseItem.prompt = 'Evaluate the Assertion (A) and Reason (R) below.';
+        }
+        baseItem.options =
+          Array.isArray(q.options) && q.options.length === 4
+            ? q.options.map((o: unknown) => String(o))
+            : DEFAULT_AR_OPTIONS;
+        baseItem.correctIndex = Number.isInteger(q.correctIndex)
+          ? Math.max(0, Math.min(3, q.correctIndex))
+          : 0;
+      } else if (qType === 'qna') {
+        baseItem.answer = String(q.answer || q.explanation || '').trim();
+        baseItem.keyPoints = Array.isArray(q.keyPoints)
+          ? q.keyPoints.map((k: unknown) => String(k).trim()).filter(Boolean)
+          : [];
+      } else if (qType === 'case_study') {
+        baseItem.casePassage = String(q.casePassage || '').trim();
+        const subs = Array.isArray(q.subQuestions)
+          ? q.subQuestions
+              .filter((sq: any) => sq && (sq.prompt || sq.answer))
+              .map((sq: any, sIdx: number) => ({
+                id: typeof sq.id === 'string' && sq.id.trim() ? sq.id : `${baseItem.id}-sub-${sIdx + 1}`,
+                prompt: String(sq.prompt || '').trim(),
+                answer: String(sq.answer || '').trim(),
+              }))
+          : [];
+        baseItem.subQuestions =
+          subs.length > 0
+            ? subs
+            : [
+                {
+                  id: `${baseItem.id}-sub-1`,
+                  prompt: baseItem.prompt || 'Analyze the primary mechanisms illustrated in this scenario.',
+                  answer: String(q.answer || q.explanation || '').trim(),
+                },
+              ];
+      } else if (qType === 'coding') {
+        const effLang =
+          codingLanguage !== 'auto'
+            ? codingLanguage
+            : typeof q.codingLanguage === 'string' && q.codingLanguage.trim()
+            ? q.codingLanguage.trim().toLowerCase()
+            : typeof q.optimalSolution?.language === 'string' && q.optimalSolution.language.trim()
+            ? q.optimalSolution.language.trim().toLowerCase()
+            : 'python';
+
+        baseItem.codingTitle = String(q.codingTitle || baseItem.topic || 'Coding Challenge').trim();
+        baseItem.codingLanguage = effLang;
+        baseItem.inputFormat = String(q.inputFormat || '').trim();
+        baseItem.outputFormat = String(q.outputFormat || '').trim();
+        baseItem.operations = Array.isArray(q.operations)
+          ? q.operations.map((op: unknown) => String(op).trim()).filter(Boolean)
+          : [];
+        baseItem.constraints = Array.isArray(q.constraints)
+          ? q.constraints.map((c: unknown) => String(c).trim()).filter(Boolean)
+          : [];
+        baseItem.starterCode = typeof q.starterCode === 'string' ? q.starterCode : '';
+
+        let sampleCases: Array<{ input: string; expectedOutput: string; explanation?: string }> =
+          Array.isArray(q.sampleTestCases)
+            ? q.sampleTestCases.slice(0, 4).map((tc: any) => ({
+                input: String(tc?.input ?? ''),
+                expectedOutput: String(tc?.expectedOutput ?? ''),
+                explanation: typeof tc?.explanation === 'string' ? tc.explanation : undefined,
+              }))
+            : [];
+        if (sampleCases.length === 0) {
+          sampleCases = [{ input: '', expectedOutput: '' }];
+        }
+
+        let hiddenCases: Array<{ input: string; expectedOutput: string }> = Array.isArray(
+          q.hiddenTestCases
+        )
+          ? q.hiddenTestCases.slice(0, 12).map((tc: any) => ({
+              input: String(tc?.input ?? ''),
+              expectedOutput: String(tc?.expectedOutput ?? ''),
+            }))
+          : [];
+        while (hiddenCases.length < 12) {
+          const seed = sampleCases[hiddenCases.length % sampleCases.length] || {
+            input: '',
+            expectedOutput: '',
+          };
+          hiddenCases.push({ input: seed.input, expectedOutput: seed.expectedOutput });
+        }
+
+        const optSol =
+          q.optimalSolution && typeof q.optimalSolution === 'object'
+            ? {
+                language: String(q.optimalSolution.language || effLang).toLowerCase(),
+                code: String(q.optimalSolution.code || ''),
+                timeComplexity:
+                  typeof q.optimalSolution.timeComplexity === 'string'
+                    ? q.optimalSolution.timeComplexity
+                    : undefined,
+                spaceComplexity:
+                  typeof q.optimalSolution.spaceComplexity === 'string'
+                    ? q.optimalSolution.spaceComplexity
+                    : undefined,
+                explanation: String(q.optimalSolution.explanation || ''),
+              }
+            : {
+                language: effLang,
+                code: '',
+                explanation: '',
+              };
+
+        // Ground-truth check: run optimalSolution.code across sample + 12 hidden tests so outputs are 100% deterministic
+        if (
+          optSol.code.trim() &&
+          ['python', 'c', 'cpp', 'bash', 'javascript'].includes(effLang)
+        ) {
+          try {
+            const combined = [...sampleCases, ...hiddenCases];
+            const verified = await executeBatchTestCasesOnServer(
+              effLang,
+              optSol.code,
+              combined.map((tc) => ({ input: tc.input }))
+            );
+            if (!verified.compileError && verified.results.length === combined.length) {
+              for (let t = 0; t < combined.length; t++) {
+                const r = verified.results[t];
+                if (r && r.exitCode === 0 && !r.timedOut) {
+                  combined[t].expectedOutput = r.stdout.replace(/\r\n/g, '\n').trimEnd();
+                }
+              }
+              sampleCases = combined.slice(0, sampleCases.length);
+              hiddenCases = combined.slice(sampleCases.length);
+            }
+          } catch {
+            // Retain LLM-provided expectedOutput if server verification skipped
+          }
+        }
+
+        baseItem.sampleTestCases = sampleCases;
+        baseItem.hiddenTestCases = hiddenCases;
+        baseItem.optimalSolution = optSol;
+      }
+
+      normalizedQuestions.push(baseItem);
+    }
+
+    return res.json({
+      session: {
+        id: `faq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title: `${titleBase} - Source FAQ`,
+        createdAt: Date.now(),
+        sourceCount: boundedSources.length,
+        sourceNames: sourceNames.slice(0, 8),
+        modelUsed,
+        config: {
+          types: selectedTypes,
+          count: questionCount,
+          difficultyMix,
+          codingLanguage,
+        },
+        questions: normalizedQuestions,
+      },
+    });
+  } catch (err: unknown) {
+    const errorMessage = safeErrorMessage(err, 'Failed to generate Source FAQ');
+    console.error('Source FAQ Error:', errorMessage);
+    return res.status(500).json({ error: errorMessage });
+  }
+});
+
 // Exam Schedule Photo Decoder Endpoint (Multimodal Gemini Vision -> Structured JSON)
 app.post('/api/gemini/decode-exam-schedule', async (req, res) => {
   try {
@@ -3205,6 +3695,127 @@ app.post('/api/code/run', async (req, res) => {
       stderr: safeErrorMessage(err, 'Failed to execute code snippet.'),
       durationMs: 0,
       runtimeLabel: 'Sandbox',
+    });
+  }
+});
+
+// Real-Time Interactive PTY Code Session Streaming (VS Code Integrated Terminal)
+app.post('/api/code/session/start', async (req, res) => {
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      language?: unknown;
+      code?: unknown;
+    };
+    const language = typeof body.language === 'string' ? body.language.trim() : '';
+    const code = typeof body.code === 'string' ? body.code : '';
+
+    if (!language) {
+      return res.status(400).json({ error: 'Programming language is required.' });
+    }
+    if (code.length > 150_000) {
+      return res.status(400).json({ error: 'Code payload exceeds 150 KB limit.' });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let closed = false;
+    const writeEvent = (ev: unknown) => {
+      if (closed || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(ev)}\n\n`);
+    };
+
+    const handle = await startInteractiveCodeSession(language, code, (ev) => {
+      writeEvent(ev);
+      if (ev.type === 'exit' && !closed && !res.writableEnded) {
+        closed = true;
+        res.end();
+      }
+    });
+
+    req.on('close', () => {
+      if (!closed) {
+        closed = true;
+        handle.cancel();
+      }
+    });
+  } catch (err) {
+    if (!res.headersSent) {
+      return res.status(500).json({ error: safeErrorMessage(err, 'Failed to start interactive session.') });
+    }
+    res.write(
+      `data: ${JSON.stringify({
+        type: 'stderr',
+        data: safeErrorMessage(err, 'Interactive session error.'),
+      })}\n\n`
+    );
+    res.write(`data: ${JSON.stringify({ type: 'exit', exitCode: 1, durationMs: 0 })}\n\n`);
+    res.end();
+  }
+});
+
+app.post('/api/code/session/:sessionId/stdin', (req, res) => {
+  const sessionId = String(req.params.sessionId || '').trim();
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    data?: unknown;
+    eof?: unknown;
+  };
+  if (!sessionId) {
+    return res.status(400).json({ error: 'Session ID is required.' });
+  }
+  const ok = writeToInteractiveCodeSession(sessionId, {
+    data: typeof body.data === 'string' ? body.data.slice(0, 16_384) : undefined,
+    eof: Boolean(body.eof),
+  });
+  if (!ok) {
+    return res.status(404).json({ error: 'Active terminal session not found.' });
+  }
+  return res.json({ ok: true });
+});
+
+app.post('/api/code/session/:sessionId/kill', (req, res) => {
+  const sessionId = String(req.params.sessionId || '').trim();
+  if (!sessionId) {
+    return res.status(400).json({ error: 'Session ID is required.' });
+  }
+  const ok = killInteractiveCodeSession(sessionId);
+  return res.json({ ok });
+});
+
+// Compiled-Once Batch Test Case Evaluator (Source FAQ 12 Hidden Test Cases)
+app.post('/api/code/evaluate', async (req, res) => {
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      language?: unknown;
+      code?: unknown;
+      testCases?: unknown;
+    };
+    const language = typeof body.language === 'string' ? body.language.trim() : '';
+    const code = typeof body.code === 'string' ? body.code : '';
+    const rawCases = Array.isArray(body.testCases) ? body.testCases : [];
+
+    if (!language) {
+      return res.status(400).json({ error: 'Programming language is required.' });
+    }
+    if (code.length > 150_000) {
+      return res.status(400).json({ error: 'Code payload exceeds 150 KB limit.' });
+    }
+    if (rawCases.length === 0 || rawCases.length > 20) {
+      return res.status(400).json({ error: 'testCases must contain between 1 and 20 test cases.' });
+    }
+
+    const sanitizedCases = rawCases.map((tc: any) => ({
+      input: typeof tc?.input === 'string' ? tc.input.slice(0, 32_000) : '',
+    }));
+
+    const evaluation = await executeBatchTestCasesOnServer(language, code, sanitizedCases);
+    return res.json(evaluation);
+  } catch (err) {
+    return res.status(500).json({
+      error: safeErrorMessage(err, 'Batch test case evaluation failed.'),
     });
   }
 });

@@ -1210,9 +1210,13 @@ export async function runCodeSnippet(
   const needsEmptyStdin = !(options?.stdin || '').trim() && codeNeedsStdin(code, lang);
 
   if (lang === 'javascript') {
-    options?.onStatus?.('Running JavaScript...');
-    const res = await runJavaScriptInWorker(code, 'JavaScript (V8 Worker)', options);
-    return needsEmptyStdin && res.status !== 'needs_input' ? { ...res, stdinEmptyHint: true } : res;
+    const usesNodeStdin = /\b(readline|process\.stdin)\b/.test(code);
+    if (!usesNodeStdin) {
+      options?.onStatus?.('Running JavaScript...');
+      const res = await runJavaScriptInWorker(code, 'JavaScript (V8 Worker)', options);
+      return needsEmptyStdin && res.status !== 'needs_input' ? { ...res, stdinEmptyHint: true } : res;
+    }
+    return runViaBackendAndRemote('javascript', code, options);
   }
 
   if (lang === 'typescript') {
@@ -1223,6 +1227,14 @@ export async function runCodeSnippet(
   }
 
   if (lang === 'python') {
+    // Prefer low-latency local Python 3 backend runtime when server is available,
+    // transparently falling back to Pyodide WebAssembly Worker on offline / static deploys.
+    if (!options?.interactiveStdin) {
+      const res = await runViaBackendAndRemote('python', code, options);
+      if (!/runtime is temporarily unavailable|Unable to execute/i.test(res.stderr || '')) {
+        return res;
+      }
+    }
     const res = await runPythonInWorker(code, options);
     return needsEmptyStdin && res.status !== 'needs_input' ? { ...res, stdinEmptyHint: true } : res;
   }
@@ -1300,3 +1312,461 @@ export async function runCodeSnippet(
 
   return runViaBackendAndRemote(lang, code, options);
 }
+
+// ============================================================================
+// Live Streaming Interactive Terminal Session (VS Code PTY over HTTP SSE)
+// ============================================================================
+export interface LiveTerminalEvent {
+  type: 'ready' | 'stdout' | 'stderr' | 'needs_input' | 'html_preview' | 'exit';
+  sessionId?: string;
+  runtimeLabel?: string;
+  command?: string;
+  interactive?: boolean;
+  data?: string;
+  pendingPrompt?: string;
+  htmlPreview?: string;
+  exitCode?: number;
+  durationMs?: number;
+}
+
+function normalizeRunnerLang(language: string): string {
+  const raw = (language || 'python').toLowerCase().trim();
+  if (raw === 'py') return 'python';
+  if (raw === 'js' || raw === 'jsx') return 'javascript';
+  if (raw === 'ts' || raw === 'tsx') return 'typescript';
+  if (raw === 'c++' || raw === 'cc' || raw === 'cxx') return 'cpp';
+  if (raw === 'sh' || raw === 'shell' || raw === 'zsh') return 'bash';
+  if (raw === 'sqlite') return 'sql';
+  if (raw === 'md') return 'markdown';
+  return raw;
+}
+
+export async function sendInteractiveSessionInput(
+  sessionId: string,
+  payload: { data?: string; eof?: boolean }
+): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/code/session/${encodeURIComponent(sessionId)}/stdin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function killInteractiveSession(sessionId: string): Promise<void> {
+  try {
+    await fetch(`/api/code/session/${encodeURIComponent(sessionId)}/kill`, {
+      method: 'POST',
+    });
+  } catch {
+    // ignore cleanup error
+  }
+}
+
+export async function runLiveTerminalSession(
+  code: string,
+  language: string,
+  callbacks: {
+    onEvent: (ev: LiveTerminalEvent) => void;
+    signal?: AbortSignal;
+    stdin?: string;
+  }
+): Promise<void> {
+  const lang = normalizeRunnerLang(language);
+  const startTime = performance.now();
+
+  if (!code.trim()) {
+    callbacks.onEvent({
+      type: 'stderr',
+      data: 'Nothing to run — enter some code first.\n',
+    });
+    callbacks.onEvent({
+      type: 'exit',
+      exitCode: 1,
+      durationMs: 0,
+      runtimeLabel: lang.toUpperCase(),
+    });
+    return;
+  }
+
+  // Client-native instant languages & browser-worker JS/TS (unless using Node readline/process.stdin)
+  const usesNodeStdin = lang === 'javascript' && /\b(readline|process\.stdin)\b/.test(code);
+  const isBrowserNative =
+    lang === 'html' ||
+    lang === 'css' ||
+    lang === 'json' ||
+    lang === 'markdown' ||
+    lang === 'cuda' ||
+    lang === 'typescript' ||
+    (lang === 'javascript' && !usesNodeStdin);
+
+  if (isBrowserNative) {
+    const res = await runCodeSnippet(code, lang, {
+      stdin: callbacks.stdin || '',
+      interactiveStdin: callbacks.stdin === undefined,
+      signal: callbacks.signal,
+    });
+    if (res.htmlPreview) {
+      callbacks.onEvent({
+        type: 'html_preview',
+        htmlPreview: res.htmlPreview,
+        runtimeLabel: res.runtimeLabel,
+        durationMs: res.durationMs,
+      });
+      callbacks.onEvent({
+        type: 'exit',
+        exitCode: 0,
+        durationMs: res.durationMs,
+        runtimeLabel: res.runtimeLabel,
+      });
+      return;
+    }
+    if (res.stdout) {
+      callbacks.onEvent({
+        type: 'stdout',
+        data: res.stdout.endsWith('\n') ? res.stdout : `${res.stdout}\n`,
+      });
+    }
+    if (res.returnValue) {
+      callbacks.onEvent({
+        type: 'stdout',
+        data: `=> ${res.returnValue}\n`,
+      });
+    }
+    if (res.warnings) {
+      callbacks.onEvent({
+        type: 'stderr',
+        data: `${res.warnings}\n`,
+      });
+    }
+    if (res.stderr) {
+      callbacks.onEvent({
+        type: 'stderr',
+        data: res.stderr.endsWith('\n') ? res.stderr : `${res.stderr}\n`,
+      });
+    }
+    if (res.status === 'needs_input') {
+      callbacks.onEvent({
+        type: 'needs_input',
+        pendingPrompt: res.pendingPrompt ?? '',
+        runtimeLabel: res.runtimeLabel,
+        durationMs: res.durationMs,
+      });
+      return;
+    }
+    callbacks.onEvent({
+      type: 'exit',
+      exitCode: res.status === 'success' ? 0 : 1,
+      durationMs: res.durationMs,
+      runtimeLabel: res.runtimeLabel,
+    });
+    return;
+  }
+
+  // Primary path: Live Streaming Server PTY Session (Python 3, C, C++, Bash, Node, SQL, Rust, Go)
+  let sessionId = '';
+  const controller = new AbortController();
+  const onExternalAbort = () => {
+    if (sessionId) {
+      void killInteractiveSession(sessionId);
+    }
+    controller.abort();
+  };
+  if (callbacks.signal) {
+    if (callbacks.signal.aborted) {
+      callbacks.onEvent({
+        type: 'exit',
+        exitCode: 130,
+        durationMs: 0,
+        runtimeLabel: lang.toUpperCase(),
+      });
+      return;
+    }
+    callbacks.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  try {
+    const res = await fetch('/api/code/session/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language: lang, code }),
+      signal: controller.signal,
+    });
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.ok && contentType.includes('text/event-stream') && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let sawExit = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || '';
+
+        for (const chunk of events) {
+          const dataLines = chunk
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trim());
+          if (!dataLines.length) continue;
+          const jsonStr = dataLines.join('\n');
+          try {
+            const ev = JSON.parse(jsonStr) as LiveTerminalEvent;
+            if (ev.type === 'ready' && ev.sessionId) {
+              sessionId = ev.sessionId;
+            }
+            if (ev.type === 'exit') {
+              sawExit = true;
+            }
+            callbacks.onEvent(ev);
+          } catch {
+            // ignore malformed frame
+          }
+        }
+      }
+
+      if (!sawExit) {
+        callbacks.onEvent({
+          type: 'exit',
+          exitCode: 0,
+          durationMs: Math.round(performance.now() - startTime),
+          runtimeLabel: RUNTIME_FRIENDLY_NAMES[lang] || lang.toUpperCase(),
+        });
+      }
+      return;
+    }
+  } catch (err) {
+    if (callbacks.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      callbacks.onEvent({
+        type: 'stderr',
+        data: '^C\n',
+      });
+      callbacks.onEvent({
+        type: 'exit',
+        exitCode: 130,
+        durationMs: Math.round(performance.now() - startTime),
+        runtimeLabel: RUNTIME_FRIENDLY_NAMES[lang] || lang.toUpperCase(),
+      });
+      return;
+    }
+    // Fall through to static fallback below if backend streaming endpoint unavailable
+  } finally {
+    callbacks.signal?.removeEventListener('abort', onExternalAbort);
+  }
+
+  // Static deployment fallback (Pyodide for Python; Godbolt/Wandbox for compiled)
+  const fallbackRes =
+    lang === 'python'
+      ? await runPythonInWorker(code, {
+          stdin: callbacks.stdin || '',
+          interactiveStdin: true,
+          signal: callbacks.signal,
+        })
+      : await runCodeSnippet(code, lang, {
+          stdin: callbacks.stdin || '',
+          interactiveStdin: true,
+          signal: callbacks.signal,
+        });
+
+  if (fallbackRes.stdout) {
+    callbacks.onEvent({
+      type: 'stdout',
+      data: fallbackRes.stdout.endsWith('\n') ? fallbackRes.stdout : `${fallbackRes.stdout}\n`,
+    });
+  }
+  if (fallbackRes.stderr) {
+    callbacks.onEvent({
+      type: 'stderr',
+      data: fallbackRes.stderr.endsWith('\n') ? fallbackRes.stderr : `${fallbackRes.stderr}\n`,
+    });
+  }
+  if (fallbackRes.status === 'needs_input') {
+    callbacks.onEvent({
+      type: 'needs_input',
+      pendingPrompt: fallbackRes.pendingPrompt ?? '',
+      runtimeLabel: fallbackRes.runtimeLabel,
+      durationMs: fallbackRes.durationMs,
+    });
+    return;
+  }
+  callbacks.onEvent({
+    type: 'exit',
+    exitCode: fallbackRes.status === 'success' ? 0 : 1,
+    durationMs: fallbackRes.durationMs,
+    runtimeLabel: fallbackRes.runtimeLabel,
+  });
+}
+
+// ============================================================================
+// Hidden Test Case Batch Evaluator (For Source FAQ Coding Challenges)
+// ============================================================================
+export interface EvaluatedTestCaseResult {
+  index: number;
+  input: string;
+  expectedOutput: string;
+  actualOutput: string;
+  passed: boolean;
+  stderr?: string;
+  timedOut?: boolean;
+}
+
+export interface CodingTestCaseEvaluation {
+  total: number;
+  passedCount: number;
+  compileError?: string;
+  runtimeLabel: string;
+  durationMs: number;
+  cases: EvaluatedTestCaseResult[];
+}
+
+export function normalizeCodeTestOutput(output: string): string {
+  return String(output || '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    .trim();
+}
+
+export async function evaluateCodeAgainstTestCases(
+  code: string,
+  language: string,
+  testCases: Array<{ input: string; expectedOutput: string }>,
+  onProgress?: (completed: number, total: number) => void
+): Promise<CodingTestCaseEvaluation> {
+  const startTime = performance.now();
+  const lang = normalizeRunnerLang(language);
+  const runtimeLabel = RUNTIME_FRIENDLY_NAMES[lang] || lang.toUpperCase();
+  const boundedCases = testCases.slice(0, 20);
+
+  if (!code.trim()) {
+    return {
+      total: boundedCases.length,
+      passedCount: 0,
+      compileError: 'Solution editor is empty — write your code before running test cases.',
+      runtimeLabel,
+      durationMs: 0,
+      cases: [],
+    };
+  }
+
+  // Client-native JS/TS fast evaluation in V8 Worker
+  if (lang === 'javascript' || lang === 'typescript') {
+    const cases: EvaluatedTestCaseResult[] = [];
+    for (let idx = 0; idx < boundedCases.length; idx += 1) {
+      const tc = boundedCases[idx];
+      const res = await runCodeSnippet(code, lang, { stdin: tc.input || '' });
+      const actual = normalizeCodeTestOutput(res.stdout || res.returnValue || '');
+      const expected = normalizeCodeTestOutput(tc.expectedOutput);
+      cases.push({
+        index: idx + 1,
+        input: tc.input,
+        expectedOutput: tc.expectedOutput,
+        actualOutput: actual,
+        passed: res.status === 'success' && actual === expected,
+        stderr: res.stderr || undefined,
+        timedOut: /timed out/i.test(res.stderr || ''),
+      });
+      onProgress?.(idx + 1, boundedCases.length);
+    }
+    return {
+      total: boundedCases.length,
+      passedCount: cases.filter((c) => c.passed).length,
+      runtimeLabel,
+      durationMs: Math.round(performance.now() - startTime),
+      cases,
+    };
+  }
+
+  // Compiled & server languages: try single-compile batch endpoint first
+  try {
+    const res = await fetch('/api/code/evaluate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        language: lang,
+        code,
+        testCases: boundedCases.map((tc) => ({ input: tc.input || '' })),
+      }),
+    });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as {
+        compileError?: string;
+        runtimeLabel?: string;
+        durationMs?: number;
+        results?: Array<{ stdout: string; stderr: string; exitCode: number; timedOut: boolean }>;
+      };
+      if (data.compileError) {
+        return {
+          total: boundedCases.length,
+          passedCount: 0,
+          compileError: data.compileError,
+          runtimeLabel: data.runtimeLabel || runtimeLabel,
+          durationMs: data.durationMs || Math.round(performance.now() - startTime),
+          cases: [],
+        };
+      }
+      const rawResults = Array.isArray(data.results) ? data.results : [];
+      const cases: EvaluatedTestCaseResult[] = boundedCases.map((tc, idx) => {
+        const r = rawResults[idx];
+        const actual = normalizeCodeTestOutput(r?.stdout || '');
+        const expected = normalizeCodeTestOutput(tc.expectedOutput);
+        return {
+          index: idx + 1,
+          input: tc.input,
+          expectedOutput: tc.expectedOutput,
+          actualOutput: actual,
+          passed: Boolean(r && r.exitCode === 0 && !r.timedOut && actual === expected),
+          stderr: r?.stderr || undefined,
+          timedOut: r?.timedOut || false,
+        };
+      });
+      onProgress?.(boundedCases.length, boundedCases.length);
+      return {
+        total: boundedCases.length,
+        passedCount: cases.filter((c) => c.passed).length,
+        runtimeLabel: data.runtimeLabel || runtimeLabel,
+        durationMs: data.durationMs || Math.round(performance.now() - startTime),
+        cases,
+      };
+    }
+  } catch {
+    // Static fallback below
+  }
+
+  // Fallback per-case runner
+  const cases: EvaluatedTestCaseResult[] = [];
+  for (let idx = 0; idx < boundedCases.length; idx += 1) {
+    const tc = boundedCases[idx];
+    const res = await runCodeSnippet(code, lang, { stdin: tc.input || '' });
+    const actual = normalizeCodeTestOutput(res.stdout || '');
+    const expected = normalizeCodeTestOutput(tc.expectedOutput);
+    cases.push({
+      index: idx + 1,
+      input: tc.input,
+      expectedOutput: tc.expectedOutput,
+      actualOutput: actual,
+      passed: res.status === 'success' && actual === expected,
+      stderr: res.stderr || undefined,
+      timedOut: /timed out/i.test(res.stderr || ''),
+    });
+    onProgress?.(idx + 1, boundedCases.length);
+  }
+  return {
+    total: boundedCases.length,
+    passedCount: cases.filter((c) => c.passed).length,
+    runtimeLabel,
+    durationMs: Math.round(performance.now() - startTime),
+    cases,
+  };
+}
+

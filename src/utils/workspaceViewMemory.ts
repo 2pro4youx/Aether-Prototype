@@ -3,6 +3,8 @@
 // In-memory cache for zero-latency reads + debounced localStorage persistence.
 // ============================================================================
 
+import type { SourceFaqSession } from '../types/faq';
+
 export type OneNoteReadScope =
   | 'current_page'
   | 'current_section'
@@ -40,6 +42,7 @@ export interface SavedStudioGeneratedItem {
   sourceNames?: string[];
   hasPdf?: boolean;
   modelUsed?: string;
+  faqSession?: SourceFaqSession;
 }
 
 export interface NotebookLMViewMemory {

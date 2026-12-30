@@ -114,6 +114,20 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec30-v276-source-faq-lab-vscode-terminal',
+    tag: 'v2.76 Major Update',
+    title: 'Interactive Source FAQ Lab, 12-Test Coding IDE & VS Code PTY Terminal',
+    summary:
+      'Major Update (v2.76): introduces the reworked Source FAQ Lab popup with MCQ/MSQ/T/F/A&R/QnA/Case Study & Coding Challenges (configurable size + 12 hidden tests + optimal reveal) alongside VS Code 4-space indentation, auto-closing brackets/tags, and a real inline streaming PTY Terminal fixing sandbox 502/404 errors.',
+    changes: [
+      'Source FAQ Interactive Lab: Liquid-glass popup configurator with 7 question formats (MCQ, MSQ, T/F, Assertion & Reason, QnA, Case Study, Coding), custom FAQ size (1–20), hard/vast + easy coverage, zero duplicate/off-topic prompts, and answer reveal drawers',
+      'Coding Questions & 12 Hidden Test Cases: Problem spec, Operations, Sample Tests, Open VS Code IDE, compiled-once checking against 12 hidden sample test cases, and Optimal Solution reveal with IDE loading',
+      'VS Code Code Block Authoring: 4-space Tab indent, Shift+Tab block outdent, and language-aware (), [], {}, "", \'\', """, #include <>, and HTML tag auto-completion',
+      'Real VS Code Inline Terminal & Live PTY Sandbox: Local container execution for C, C++, Python 3, SQLite 3, Bash, and Node.js with true inline stdin/stdout streaming and zero 502/404 sandbox errors',
+    ],
+    dateLabel: 'Dec 30, 2026',
+  },
+  {
     id: 'chg-dec30-v275-pro-trial-pdf-eclipse-generator-polish',
     tag: 'v2.75 Update',
     title: 'Pro-Tier Essential Notes Failover, Clean Generator Cards & Eclipse Launch Fix',

@@ -11,6 +11,7 @@ import {
 } from './personalization';
 import { DecodedTimetableSlot, sanitizeDecodedTimetableSlots } from './timetableParser';
 import { prepareTimetableImagesForDecoding } from './timetableImagePrep';
+import type { SourceFaqConfig, SourceFaqSession, FaqQuestionItem, FaqQuestionType } from '../types/faq';
 
 export interface GeminiModelInfo {
   id: string;
@@ -2124,6 +2125,107 @@ export async function synthesizeStudyDocument(options: {
     title: `${title} - ${type === 'module_notes' ? 'ESSENTIAL NOTES' : type.replace('_', ' ').toUpperCase()}`,
     content: restResult.text,
     modelUsed: restResult.modelUsed,
+  };
+}
+
+/**
+ * Interactive Source FAQ Lab Generator (MCQ, MSQ, T/F, A&R, QnA, Case Study, Coding + 12 Hidden Tests).
+ */
+export async function generateInteractiveSourceFaq(options: {
+  sources: Array<{ title: string; content: string }>;
+  title?: string;
+  config: SourceFaqConfig;
+  model?: string;
+}): Promise<SourceFaqSession> {
+  const { sources, title = 'Source FAQ Assessment', config, model } = options;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Offline: Generating a Source FAQ requires an internet connection.');
+  }
+  const apiKey = getActiveGeminiApiKey();
+
+  const backendRes = await postBackendJson<{ session: SourceFaqSession }>(
+    '/api/gemini/faq',
+    {
+      sources,
+      title,
+      types: config.types,
+      count: config.count,
+      difficultyMix: config.difficultyMix,
+      codingLanguage: config.codingLanguage,
+      model,
+    },
+    apiKey,
+    160000
+  );
+
+  if (backendRes.status === 'ok' && backendRes.data?.session) {
+    return backendRes.data.session;
+  }
+  if (backendRes.status === 'http-error') {
+    throw new Error(backendRes.error);
+  }
+
+  // Static deployment fallback via direct Google REST
+  if (!apiKey) {
+    throw new Error('Gemini API key is missing. Please add it in Settings or Login.');
+  }
+
+  const combinedSources = sources
+    .map((s, idx) => `[Source ${idx + 1}: ${s.title}]\n${s.content}`)
+    .join('\n\n');
+  const selectedTypes = config.types.length ? config.types : (['mcq', 'msq', 'tf', 'ar', 'qna', 'case_study'] as FaqQuestionType[]);
+  const count = Math.min(20, Math.max(1, Math.round(config.count || 8)));
+
+  const prompt =
+    `Generate an interactive Source FAQ JSON object {"questions": [...]} of EXACTLY ${count} distinct, non-repetitive questions grounded strictly in the provided sources.\n` +
+    `Question types to include across the set: ${selectedTypes.join(', ')}.\n` +
+    `Difficulty mix: ${config.difficultyMix} (always include both hard/vast synthesis AND easy core foundations; zero duplicates or out-of-context items).\n` +
+    `For 'coding' items include: codingTitle, codingLanguage (${config.codingLanguage}), prompt, inputFormat, outputFormat, operations[], constraints[], starterCode, sampleTestCases (2-3), hiddenTestCases (exact 12), and optimalSolution{language,code,timeComplexity,spaceComplexity,explanation}.\n\n` +
+    `SOURCES:\n${combinedSources}`;
+
+  const restResult = await callDirectGoogleRest({
+    apiKey,
+    model: model || 'gemini-3.5-flash-lite',
+    enableThinking: true,
+    generationConfig: {
+      responseMimeType: 'application/json',
+      thinkingConfig: { thinkingLevel: 'MEDIUM' },
+    },
+    timeoutMs: 150000,
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    systemInstruction:
+      'You are an academic assessment architect. Return strictly valid JSON with key "questions" matching the Source FAQ schema.',
+  });
+
+  let parsed: { questions?: FaqQuestionItem[] } = { questions: [] };
+  try {
+    parsed = JSON.parse(restResult.text.trim());
+  } catch {
+    const match = restResult.text.match(/\{[\s\S]*\}/);
+    if (match) parsed = JSON.parse(match[0]);
+  }
+
+  const normalizedQuestions = (Array.isArray(parsed.questions) ? parsed.questions : [])
+    .slice(0, count)
+    .map((q, idx) => ({
+      ...q,
+      id: q?.id || `faq-q-${idx + 1}`,
+      difficulty: q?.difficulty === 'easy' || q?.difficulty === 'hard' ? q.difficulty : 'medium',
+      hiddenTestCases:
+        q?.type === 'coding' && Array.isArray(q.hiddenTestCases)
+          ? q.hiddenTestCases.slice(0, 12)
+          : q?.hiddenTestCases,
+    }));
+
+  return {
+    id: `faq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    title: `${title.trim() || 'Source FAQ Assessment'} - Source FAQ`,
+    createdAt: Date.now(),
+    sourceCount: sources.length,
+    sourceNames: sources.map((s) => s.title).slice(0, 8),
+    modelUsed: restResult.modelUsed,
+    config,
+    questions: normalizedQuestions as FaqQuestionItem[],
   };
 }
 

@@ -10,11 +10,15 @@ import {
   Sparkles,
   X,
   Loader2,
-  CornerDownLeft,
   Trash2,
 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, getLanguageTheme } from './languageThemes';
-import { detectCodeLanguage, runCodeSnippet, codeNeedsStdin, CodeRunResult } from './codeRunner';
+import {
+  detectCodeLanguage,
+  runLiveTerminalSession,
+  sendInteractiveSessionInput,
+  killInteractiveSession,
+} from './codeRunner';
 
 // ============================================================================
 // Official VS Code Theme Palettes (Dark+ and Light+)
@@ -1168,6 +1172,12 @@ interface CodeHistoryEntry {
   selectionEnd: number;
 }
 
+interface TerminalSegment {
+  id: number;
+  kind: 'prompt' | 'stdout' | 'stderr' | 'stdin' | 'meta';
+  text: string;
+}
+
 function getTerminalLaunchCommand(language: string): string {
   const norm = normalizeAutoCompleteLang(language);
   switch (norm) {
@@ -1200,11 +1210,6 @@ function getTerminalLaunchCommand(language: string): string {
   }
 }
 
-function supportsInteractiveStepInput(language: string): boolean {
-  const norm = normalizeAutoCompleteLang(language);
-  return norm === 'python' || norm === 'javascript' || norm === 'typescript';
-}
-
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   value,
   onChange,
@@ -1222,25 +1227,30 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [wasAutoDetected, setWasAutoDetected] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [runStatusText, setRunStatusText] = useState('');
-  const [runResult, setRunResult] = useState<CodeRunResult | null>(null);
+  const [lastRunMeta, setLastRunMeta] = useState<{
+    exitCode: number;
+    durationMs: number;
+    runtimeLabel: string;
+  } | null>(null);
+  const [htmlPreviewDoc, setHtmlPreviewDoc] = useState<string | null>(null);
 
-  // Integrated VS Code Terminal state
+  // Genuine VS Code Integrated Terminal State
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [awaitingInput, setAwaitingInput] = useState(false);
-  const [awaitingPromptText, setAwaitingPromptText] = useState('');
-  const [terminalInputDraft, setTerminalInputDraft] = useState('');
-  const [queuedInputs, setQueuedInputs] = useState<string[]>([]);
-  const [inputHistory, setInputHistory] = useState<string[]>([]);
+  const [segments, setSegments] = useState<TerminalSegment[]>([]);
+  const [terminalDraft, setTerminalDraft] = useState('');
+  const [awaitingFallbackInput, setAwaitingFallbackInput] = useState(false);
+  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
-  const [terminalCommandLine, setTerminalCommandLine] = useState<string>('');
   const [copiedOutput, setCopiedOutput] = useState(false);
-  const [showWarnings, setShowWarnings] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const terminalInputRef = useRef<HTMLTextAreaElement>(null);
+  const terminalInputRef = useRef<HTMLInputElement>(null);
   const terminalBodyRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const activeSessionIdRef = useRef<string | null>(null);
   const activeRunLangRef = useRef<string>('');
+  const queuedFallbackInputsRef = useRef<string[]>([]);
+  const segIdRef = useRef(0);
 
   // Local VS Code Undo / Redo stack so programmatic Tab/Enter/Auto-close edits undo cleanly
   const undoStackRef = useRef<CodeHistoryEntry[]>([]);
@@ -1251,10 +1261,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const langTheme = getLanguageTheme(language);
   const tabSize = VS_CODE_TAB_SIZE;
   const lineCount = Math.max(1, safeValue.split('\n').length);
-  const expectsStdin = useMemo(
-    () => codeNeedsStdin(safeValue, langTheme.id),
-    [safeValue, langTheme.id]
-  );
   const lineNumbers = useMemo(
     () => Array.from({ length: lineCount }, (_, i) => i + 1),
     [lineCount]
@@ -1286,22 +1292,43 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   // Clean up any active run if unmounted
   useEffect(() => {
     return () => {
+      if (activeSessionIdRef.current) {
+        void killInteractiveSession(activeSessionIdRef.current);
+      }
       abortControllerRef.current?.abort();
     };
   }, []);
 
-  // Auto-scroll terminal body and focus terminal input box whenever awaiting input
+  // Auto-scroll terminal stream to bottom and keep terminal cursor responsive
   useEffect(() => {
     if (!terminalOpen) return;
     if (terminalBodyRef.current) {
       terminalBodyRef.current.scrollTop = terminalBodyRef.current.scrollHeight;
     }
-    if (awaitingInput) {
+  }, [terminalOpen, segments, isRunning, awaitingFallbackInput, terminalDraft]);
+
+  useEffect(() => {
+    if (terminalOpen && (isRunning || awaitingFallbackInput)) {
       requestAnimationFrame(() => {
         terminalInputRef.current?.focus();
       });
     }
-  }, [terminalOpen, awaitingInput, runResult, isRunning, queuedInputs.length]);
+  }, [terminalOpen, isRunning, awaitingFallbackInput]);
+
+  const appendSegment = useCallback((kind: TerminalSegment['kind'], text: string) => {
+    if (!text) return;
+    setSegments((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && last.kind === kind && last.text.length < 16_000) {
+        const updated = [...prev];
+        updated[updated.length - 1] = { ...last, text: last.text + text };
+        return updated;
+      }
+      segIdRef.current += 1;
+      const next = [...prev, { id: segIdRef.current, kind, text }];
+      return next.length > 400 ? next.slice(-300) : next;
+    });
+  }, []);
 
   const pushUndoSnapshot = useCallback(
     (entry: CodeHistoryEntry, coalesceTyping = false) => {
@@ -1343,64 +1370,93 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     onLanguageChange(nextVal);
   };
 
-  const executeSnippet = useCallback(
+  const launchProgramInTerminal = useCallback(
     async (
       effectiveLang: string,
-      inputsForRun: string[],
-      interactiveMode: boolean
+      options?: { initialInputs?: string[]; echoCmd?: string }
     ) => {
+      if (activeSessionIdRef.current) {
+        void killInteractiveSession(activeSessionIdRef.current);
+        activeSessionIdRef.current = null;
+      }
       abortControllerRef.current?.abort();
+
       const controller = new AbortController();
       abortControllerRef.current = controller;
       activeRunLangRef.current = effectiveLang;
+      queuedFallbackInputsRef.current = options?.initialInputs || [];
 
       setTerminalOpen(true);
-      setTerminalCommandLine(getTerminalLaunchCommand(effectiveLang));
-      setAwaitingInput(false);
-      setAwaitingPromptText('');
+      setHtmlPreviewDoc(null);
+      setAwaitingFallbackInput(false);
+      setLastRunMeta(null);
+      setTerminalDraft('');
       setIsRunning(true);
-      setShowWarnings(false);
-      setRunStatusText(`Running ${getLanguageTheme(effectiveLang).name}...`);
+      setRunStatusText(getLanguageTheme(effectiveLang).name);
+
+      const cmdStr = options?.echoCmd || getTerminalLaunchCommand(effectiveLang);
+      appendSegment('prompt', `~/aether $ ${cmdStr}\n`);
 
       try {
-        const result = await runCodeSnippet(safeValue, effectiveLang, {
-          stdin: inputsForRun.join('\n'),
-          interactiveStdin: interactiveMode,
+        await runLiveTerminalSession(safeValue, effectiveLang, {
           signal: controller.signal,
-          onStatus: (msg) => setRunStatusText(msg),
+          stdin: options?.initialInputs ? options.initialInputs.join('\n') : undefined,
+          onEvent: (ev) => {
+            if (abortControllerRef.current !== controller) return;
+            if (ev.type === 'ready') {
+              if (ev.sessionId) activeSessionIdRef.current = ev.sessionId;
+              if (ev.runtimeLabel) setRunStatusText(ev.runtimeLabel);
+            } else if (ev.type === 'html_preview' && ev.htmlPreview) {
+              setHtmlPreviewDoc(ev.htmlPreview);
+            } else if (ev.type === 'stdout' && ev.data) {
+              appendSegment('stdout', ev.data);
+            } else if (ev.type === 'stderr' && ev.data) {
+              appendSegment('stderr', ev.data);
+            } else if (ev.type === 'needs_input') {
+              if (ev.pendingPrompt) {
+                appendSegment('stdout', ev.pendingPrompt);
+              }
+              setAwaitingFallbackInput(true);
+              setIsRunning(true);
+              return;
+            } else if (ev.type === 'exit') {
+              activeSessionIdRef.current = null;
+              setAwaitingFallbackInput(false);
+              setIsRunning(false);
+              setRunStatusText('');
+              const exitCode = typeof ev.exitCode === 'number' ? ev.exitCode : 0;
+              const durationMs = typeof ev.durationMs === 'number' ? ev.durationMs : 0;
+              const runtimeLabel = ev.runtimeLabel || getLanguageTheme(effectiveLang).name;
+              setLastRunMeta({ exitCode, durationMs, runtimeLabel });
+              appendSegment(
+                'meta',
+                `\n[Done] exited with code=${exitCode} in ${durationMs}ms\n`
+              );
+            }
+          },
         });
-        if (abortControllerRef.current !== controller) return;
-
-        setRunResult(result);
-
-        if (result.status === 'needs_input') {
-          setAwaitingInput(true);
-          setAwaitingPromptText(result.pendingPrompt ?? '');
-        } else if (result.stdinEmptyHint) {
-          setAwaitingInput(true);
-          setAwaitingPromptText('');
-        } else {
-          setAwaitingInput(false);
-          setAwaitingPromptText('');
-        }
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
         }
-        setIsRunning(false);
-        setRunStatusText('');
       }
     },
-    [safeValue]
+    [safeValue, appendSegment]
   );
 
   const handleRunCode = useCallback(async () => {
-    if (isRunning) {
+    if (isRunning && !awaitingFallbackInput) {
+      if (activeSessionIdRef.current) {
+        void killInteractiveSession(activeSessionIdRef.current);
+        activeSessionIdRef.current = null;
+      }
       abortControllerRef.current?.abort();
+      appendSegment('stderr', '^C\n');
+      setIsRunning(false);
+      setRunStatusText('');
       return;
     }
 
-    // Run a final instant detection pass before executing if auto-detect is enabled
     let effectiveLang = langTheme.id;
     if (autoDetectEnabled && safeValue.trim()) {
       const detected = detectCodeLanguage(safeValue);
@@ -1413,61 +1469,140 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
     }
 
-    setQueuedInputs([]);
-    setTerminalInputDraft('');
-    setHistoryCursor(-1);
+    await launchProgramInTerminal(effectiveLang);
+  }, [
+    isRunning,
+    awaitingFallbackInput,
+    langTheme.id,
+    autoDetectEnabled,
+    safeValue,
+    onLanguageChange,
+    launchProgramInTerminal,
+    appendSegment,
+  ]);
 
-    // For compiled / remote languages (C, C++, Rust, Go, Bash) that read stdin:
-    // open the integrated bottom terminal and wait in the input box upfront if it expects input
-    if (!supportsInteractiveStepInput(effectiveLang) && codeNeedsStdin(safeValue, effectiveLang)) {
-      activeRunLangRef.current = effectiveLang;
-      setTerminalOpen(true);
-      setTerminalCommandLine(getTerminalLaunchCommand(effectiveLang));
-      setRunResult(null);
-      setAwaitingInput(true);
-      setAwaitingPromptText('stdin');
-      requestAnimationFrame(() => terminalInputRef.current?.focus());
-      return;
-    }
-
-    await executeSnippet(effectiveLang, [], supportsInteractiveStepInput(effectiveLang));
-  }, [isRunning, langTheme.id, autoDetectEnabled, safeValue, onLanguageChange, executeSnippet]);
-
-  const handleTerminalSubmitInput = useCallback(
+  const handleTerminalLineSubmit = useCallback(
     async (sendEof = false) => {
-      if (isRunning) return;
-      const effectiveLang = activeRunLangRef.current || langTheme.id;
-      const trimmedDraft = terminalInputDraft;
+      const rawLine = terminalDraft;
 
-      if (sendEof) {
-        await executeSnippet(effectiveLang, queuedInputs, false);
+      // Case 1: Live server PTY process running — stream line directly into its stdin!
+      if (isRunning && activeSessionIdRef.current) {
+        if (sendEof) {
+          appendSegment('meta', '^D\n');
+          setTerminalDraft('');
+          await sendInteractiveSessionInput(activeSessionIdRef.current, { eof: true });
+          return;
+        }
+        appendSegment('stdin', `${rawLine}\n`);
+        if (rawLine) {
+          setCmdHistory((prev) =>
+            prev[prev.length - 1] === rawLine ? prev : [...prev.slice(-29), rawLine]
+          );
+        }
+        setTerminalDraft('');
+        setHistoryCursor(-1);
+        await sendInteractiveSessionInput(activeSessionIdRef.current, { data: `${rawLine}\n` });
         return;
       }
 
-      const nextInputs =
-        queuedInputs.length > 0 ? [...queuedInputs, trimmedDraft] : trimmedDraft ? [trimmedDraft] : [];
-
-      if (trimmedDraft) {
-        setInputHistory((prev) =>
-          prev[prev.length - 1] === trimmedDraft ? prev : [...prev.slice(-29), trimmedDraft]
-        );
+      // Case 2: Static browser fallback paused on prompt() / Pyodide input()
+      if (awaitingFallbackInput) {
+        if (sendEof) {
+          appendSegment('meta', '^D\n');
+          setTerminalDraft('');
+          setAwaitingFallbackInput(false);
+          await launchProgramInTerminal(activeRunLangRef.current || langTheme.id, {
+            initialInputs: queuedFallbackInputsRef.current,
+          });
+          return;
+        }
+        const nextInputs = [...queuedFallbackInputsRef.current, rawLine];
+        appendSegment('stdin', `${rawLine}\n`);
+        setTerminalDraft('');
+        setAwaitingFallbackInput(false);
+        await launchProgramInTerminal(activeRunLangRef.current || langTheme.id, {
+          initialInputs: nextInputs,
+        });
+        return;
       }
-      setQueuedInputs(nextInputs);
-      setTerminalInputDraft('');
+
+      // Case 3: Idle VS Code Shell Prompt (`~/aether $ `)
+      const trimmed = rawLine.trim();
+      appendSegment('prompt', `~/aether $ ${rawLine}\n`);
+      setTerminalDraft('');
       setHistoryCursor(-1);
 
-      await executeSnippet(effectiveLang, nextInputs, supportsInteractiveStepInput(effectiveLang));
+      if (!trimmed) return;
+
+      setCmdHistory((prev) =>
+        prev[prev.length - 1] === trimmed ? prev : [...prev.slice(-29), trimmed]
+      );
+
+      if (trimmed === 'clear' || trimmed === 'cls') {
+        setSegments([]);
+        setLastRunMeta(null);
+        setHtmlPreviewDoc(null);
+        return;
+      }
+
+      if (trimmed === 'help') {
+        appendSegment(
+          'meta',
+          'Commands: run · clear · help · Ctrl+C (stop process) · Ctrl+D (EOF)\n'
+        );
+        return;
+      }
+
+      const defaultLaunch = getTerminalLaunchCommand(langTheme.id);
+      const lowerCmd = trimmed.toLowerCase();
+      if (
+        lowerCmd === 'run' ||
+        lowerCmd === './main' ||
+        lowerCmd === 'main' ||
+        lowerCmd === defaultLaunch.toLowerCase() ||
+        /^(python3?|node|gcc|g\+\+|rustc|go\s+run|bash|sh|sqlite3)\b/.test(lowerCmd)
+      ) {
+        let effectiveLang = langTheme.id;
+        if (autoDetectEnabled && safeValue.trim()) {
+          const detected = detectCodeLanguage(safeValue);
+          if (detected) effectiveLang = detected.language;
+        }
+        await launchProgramInTerminal(effectiveLang, { echoCmd: trimmed });
+        return;
+      }
+
+      // Quick stdin shorthand: `run < line1` or `<<< input`
+      const hereMatch = trimmed.match(/^run\s*<<<\s*["']?(.+?)["']?$/i);
+      if (hereMatch) {
+        const stdinArg = hereMatch[1].replace(/\\n/g, '\n').split('\n');
+        await launchProgramInTerminal(langTheme.id, {
+          initialInputs: stdinArg,
+          echoCmd: trimmed,
+        });
+        return;
+      }
+
+      appendSegment(
+        'stderr',
+        `bash: ${trimmed.split(/\s+/)[0]}: command not found (type 'run', 'clear', or 'help')\n`
+      );
     },
-    [isRunning, langTheme.id, terminalInputDraft, queuedInputs, executeSnippet]
+    [
+      terminalDraft,
+      isRunning,
+      awaitingFallbackInput,
+      langTheme.id,
+      autoDetectEnabled,
+      safeValue,
+      appendSegment,
+      launchProgramInTerminal,
+    ]
   );
 
   const handleToggleTerminal = () => {
     setTerminalOpen((prev) => {
       const next = !prev;
       if (next) {
-        if (!terminalCommandLine) {
-          setTerminalCommandLine(getTerminalLaunchCommand(langTheme.id));
-        }
         requestAnimationFrame(() => terminalInputRef.current?.focus());
       }
       return next;
@@ -1475,11 +1610,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   };
 
   const handleClearTerminal = () => {
-    setRunResult(null);
-    setAwaitingInput(false);
-    setAwaitingPromptText('');
-    setQueuedInputs([]);
-    setTerminalInputDraft('');
+    setSegments([]);
+    setLastRunMeta(null);
+    setHtmlPreviewDoc(null);
+    setTerminalDraft('');
   };
 
   const handleCopy = async () => {
@@ -1493,10 +1627,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   };
 
   const handleCopyOutput = async () => {
-    if (!runResult) return;
-    const text = [runResult.stdout, runResult.returnValue ? `=> ${runResult.returnValue}` : '', runResult.stderr]
-      .filter(Boolean)
-      .join('\n');
+    const text = segments.map((s) => s.text).join('').trim();
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedOutput(true);
@@ -1531,8 +1663,43 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     boxSizing: 'border-box',
   };
 
-  const shouldRenderInputBox =
-    !isRunning && (awaitingInput || terminalOpen);
+  // Split completed terminal history vs incomplete trailing line so active inline cursor sits directly at the end of live stdout (e.g. "Enter n: |")
+  const { historySegments, activeLineSegments } = useMemo(() => {
+    if (!segments.length) {
+      return { historySegments: [] as TerminalSegment[], activeLineSegments: [] as TerminalSegment[] };
+    }
+    const lastSeg = segments[segments.length - 1];
+    if (!isRunning || lastSeg.text.endsWith('\n')) {
+      return { historySegments: segments, activeLineSegments: [] as TerminalSegment[] };
+    }
+    const lastNewline = lastSeg.text.lastIndexOf('\n');
+    if (lastNewline === -1) {
+      // Walk backward to include any earlier segments belonging to the same trailing line
+      let splitIdx = segments.length - 1;
+      while (splitIdx > 0 && !segments[splitIdx - 1].text.endsWith('\n')) {
+        splitIdx -= 1;
+      }
+      return {
+        historySegments: segments.slice(0, splitIdx),
+        activeLineSegments: segments.slice(splitIdx),
+      };
+    }
+    const completedTail: TerminalSegment = {
+      ...lastSeg,
+      text: lastSeg.text.slice(0, lastNewline + 1),
+    };
+    const trailingTail: TerminalSegment = {
+      id: lastSeg.id + 0.5,
+      kind: lastSeg.kind,
+      text: lastSeg.text.slice(lastNewline + 1),
+    };
+    return {
+      historySegments: [...segments.slice(0, -1), completedTail],
+      activeLineSegments: [trailingTail],
+    };
+  }, [segments, isRunning]);
+
+  const terminalActive = isRunning || awaitingFallbackInput;
 
   return (
     <div
@@ -1660,29 +1827,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             type="button"
             onClick={handleToggleTerminal}
             className={`px-1.5 sm:px-2 py-1 sm:py-0.5 rounded text-[10px] font-sans font-medium transition-all flex items-center gap-1 active:scale-95 cursor-pointer ${
-              awaitingInput
-                ? darkMode
-                  ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/40'
-                  : 'bg-amber-100 text-amber-800 ring-1 ring-amber-400'
-                : terminalOpen
+              terminalOpen
                 ? darkMode
                   ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/35'
                   : 'bg-sky-100 text-sky-700 ring-1 ring-sky-300'
-                : expectsStdin
-                ? darkMode
-                  ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/25'
-                  : 'bg-amber-50 hover:bg-amber-100 text-amber-700 ring-1 ring-amber-300'
                 : darkMode
                 ? 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white'
                 : 'bg-black/5 hover:bg-black/10 text-slate-600 hover:text-slate-900'
             }`}
-            title={
-              awaitingInput
-                ? 'Terminal waiting for program input'
-                : terminalOpen
-                ? 'Hide integrated terminal'
-                : 'Open integrated VS Code terminal'
-            }
+            title={terminalOpen ? 'Hide VS Code terminal (Ctrl+`)' : 'Open VS Code terminal (Ctrl+`)'}
           >
             <Terminal className="w-3 h-3" />
             <span className="hidden sm:inline">Terminal</span>
@@ -1896,63 +2049,53 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className={`overflow-hidden border-t shrink-0 ${
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className={`overflow-hidden border-t shrink-0 flex flex-col ${
+              isCompanion ? 'max-h-[46%]' : 'max-h-80'
+            } ${
               darkMode
-                ? 'bg-[#0b0e17] border-white/10 text-slate-200'
-                : 'bg-[#0f172a] border-slate-300 text-slate-100'
+                ? 'bg-[#181818] border-white/10 text-[#cccccc]'
+                : 'bg-[#111520] border-slate-300 text-slate-200'
             }`}
           >
-            {/* VS Code Terminal Header Bar */}
-            <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.03] text-[10px] font-mono select-none">
-              <div className="flex items-center gap-2 min-w-0">
-                <Terminal className="w-3 h-3 text-slate-400 shrink-0" />
-                <span className="font-bold uppercase tracking-wider text-slate-200">
-                  TERMINAL
+            {/* VS Code Terminal Tab Header */}
+            <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-white/[0.08] bg-white/[0.02] text-[10px] font-mono select-none shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="inline-flex items-center gap-1.5 font-sans font-semibold uppercase tracking-wider text-slate-100 border-b border-cyan-400 pb-0.5 -mb-0.5">
+                  <Terminal className="w-3 h-3 text-cyan-400 shrink-0" />
+                  <span>TERMINAL</span>
                 </span>
-                {isRunning ? (
+                {terminalActive ? (
                   <span className="flex items-center gap-1.5 text-emerald-300 truncate">
                     <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                    <span className="truncate">{runStatusText || 'Running...'}</span>
+                    <span className="truncate">{runStatusText || langTheme.name}</span>
                   </span>
-                ) : awaitingInput ? (
-                  <span className="text-amber-300 truncate">
-                    · Waiting for input
-                  </span>
-                ) : runResult ? (
-                  <span className="flex items-center gap-1.5 text-slate-400 truncate tabular-nums">
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        runResult.status === 'success' ? 'bg-emerald-400' : 'bg-rose-400'
-                      }`}
-                    />
-                    <span className="truncate">
-                      {runResult.runtimeLabel} · {runResult.durationMs}ms
-                    </span>
+                ) : lastRunMeta ? (
+                  <span className="text-slate-400 truncate tabular-nums">
+                    {lastRunMeta.runtimeLabel} · exit {lastRunMeta.exitCode} · {lastRunMeta.durationMs}ms
                   </span>
                 ) : (
                   <span className="text-slate-400 truncate">
-                    · {langTheme.name}
+                    bash · {langTheme.name}
                   </span>
                 )}
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
-                {runResult && !runResult.htmlPreview && (
+                {segments.length > 0 && !htmlPreviewDoc && (
                   <button
                     type="button"
                     onClick={handleCopyOutput}
-                    className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white transition cursor-pointer flex items-center gap-1"
-                    title="Copy terminal output"
+                    className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
+                    title={copiedOutput ? 'Copied terminal transcript' : 'Copy terminal transcript'}
                   >
-                    {copiedOutput ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
-                    <span>{copiedOutput ? 'Copied' : 'Copy'}</span>
+                    {copiedOutput ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={handleClearTerminal}
-                  className="p-1 rounded hover:bg-white/15 text-slate-400 hover:text-white transition cursor-pointer"
+                  className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
                   title="Clear terminal"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -1960,201 +2103,164 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (activeSessionIdRef.current) {
+                      void killInteractiveSession(activeSessionIdRef.current);
+                      activeSessionIdRef.current = null;
+                    }
                     if (isRunning) abortControllerRef.current?.abort();
+                    setIsRunning(false);
+                    setAwaitingFallbackInput(false);
                     setTerminalOpen(false);
-                    setAwaitingInput(false);
                   }}
-                  className="p-1 rounded hover:bg-white/15 text-slate-400 hover:text-white transition cursor-pointer"
-                  title="Close terminal"
+                  className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
+                  title="Close terminal panel"
                 >
                   <X className="w-3 h-3" />
                 </button>
               </div>
             </div>
 
-            {/* Terminal Transcript + Live Input Prompt */}
-            <div ref={terminalBodyRef} className="max-h-72 overflow-auto">
-              {runResult?.htmlPreview ? (
+            {/* Unified VS Code Terminal Stream (Borderless inline cursor directly on active terminal line) */}
+            <div
+              ref={terminalBodyRef}
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
+                terminalInputRef.current?.focus();
+              }}
+              className="flex-1 min-h-[112px] overflow-auto cursor-text"
+            >
+              {htmlPreviewDoc ? (
                 <iframe
                   title="Live Code Preview"
                   sandbox="allow-scripts"
-                  srcDoc={runResult.htmlPreview}
+                  srcDoc={htmlPreviewDoc}
                   className="w-full h-52 bg-white border-0 block"
                 />
               ) : (
-                <div className="p-3 font-mono text-xs leading-relaxed space-y-2 select-text">
-                  {/* Command Echo */}
-                  <div className="text-slate-400 flex items-center gap-1.5 select-none">
-                    <span className="text-cyan-400">~/aether</span>
-                    <span className="text-slate-500">$</span>
-                    <span className="text-slate-300 select-text">
-                      {terminalCommandLine || getTerminalLaunchCommand(language)}
-                    </span>
-                  </div>
-
-                  {/* Transcript of previously queued inputs for compiled/non-interactive languages */}
-                  {!supportsInteractiveStepInput(activeRunLangRef.current || langTheme.id) &&
-                    queuedInputs.length > 0 && (
-                      <div className="text-amber-200/85 whitespace-pre-wrap break-words">
-                        {queuedInputs.map((line, idx) => (
-                          <div key={idx}>
-                            <span className="text-amber-400/75 select-none">&gt; </span>
-                            {line}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                  {runResult?.stdout && (
-                    <pre className="m-0 whitespace-pre-wrap break-words text-emerald-200/95">
-                      {runResult.stdout}
-                    </pre>
-                  )}
-
-                  {runResult?.returnValue && (
-                    <div className="text-cyan-300/90 whitespace-pre-wrap break-words">
-                      <span className="opacity-50 select-none">=&gt; </span>
-                      {runResult.returnValue}
-                    </div>
-                  )}
-
-                  {runResult?.stderr && (
-                    <pre className="m-0 whitespace-pre-wrap break-words text-rose-300">
-                      {runResult.stderr}
-                    </pre>
-                  )}
-
-                  {runResult?.warnings && (
-                    <div className="pt-1 border-t border-white/5">
-                      <button
-                        type="button"
-                        onClick={() => setShowWarnings((w) => !w)}
-                        className="text-[10px] font-sans text-amber-300/80 hover:text-amber-200 transition cursor-pointer flex items-center gap-1"
-                      >
-                        <span>{showWarnings ? '▾' : '▸'} Compiler / runtime warnings (non-fatal)</span>
-                      </button>
-                      {showWarnings && (
-                        <pre className="mt-1.5 m-0 whitespace-pre-wrap break-words text-amber-200/75 text-[11px]">
-                          {runResult.warnings}
-                        </pre>
-                      )}
-                    </div>
-                  )}
-
-                  {!isRunning &&
-                    runResult &&
-                    runResult.status !== 'needs_input' &&
-                    !runResult.stdout &&
-                    !runResult.returnValue &&
-                    !runResult.stderr &&
-                    !runResult.stdinEmptyHint && (
-                      <div className="text-slate-500 italic">
-                        Process exited cleanly with no output.
-                      </div>
-                    )}
-
-                  {/* Integrated Terminal Interactive Input Box (appears automatically when input is needed or in Terminal mode) */}
-                  {shouldRenderInputBox && (
-                    <div
-                      className={`mt-1.5 rounded-lg border px-2.5 py-2 transition-colors ${
-                        awaitingInput
-                          ? 'bg-amber-500/[0.08] border-amber-400/35'
-                          : 'bg-white/[0.03] border-white/10'
-                      }`}
+                <div
+                  className="px-3.5 py-2.5 text-[12.5px] leading-[19px] font-mono select-text whitespace-pre-wrap break-words"
+                  style={{ fontFamily: CODE_FONT_FAMILY }}
+                >
+                  {/* Completed terminal lines */}
+                  {historySegments.map((seg) => (
+                    <span
+                      key={seg.id}
+                      className={
+                        seg.kind === 'prompt'
+                          ? 'text-cyan-300'
+                          : seg.kind === 'stderr'
+                          ? 'text-rose-400'
+                          : seg.kind === 'stdin'
+                          ? 'text-amber-200'
+                          : seg.kind === 'meta'
+                          ? 'text-slate-500'
+                          : 'text-[#d4d4d4]'
+                      }
                     >
-                      {awaitingInput && (
-                        <div className="text-[10px] font-sans text-amber-300/90 mb-1.5 flex items-center justify-between gap-2">
-                          <span>
-                            {runResult?.status === 'needs_input'
-                              ? 'Program paused for input — enter value below and press Enter:'
-                              : 'Program reads stdin — enter input lines below (Shift+Enter for newline), then press Enter to run:'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void handleTerminalSubmitInput(true)}
-                            className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white text-[10px] font-mono shrink-0 cursor-pointer transition"
-                            title="Run with empty EOF input"
-                          >
-                            EOF
-                          </button>
-                        </div>
-                      )}
+                      {seg.text}
+                    </span>
+                  ))}
 
-                      <div className="flex items-start gap-2">
+                  {/* Active live terminal input line (inline after program prompt OR bash prompt) */}
+                  <div className="flex items-baseline flex-wrap gap-0 min-h-[19px]">
+                    {terminalActive ? (
+                      activeLineSegments.map((seg) => (
                         <span
-                          className={`font-mono text-xs pt-0.5 shrink-0 select-none ${
-                            awaitingInput ? 'text-amber-300' : 'text-cyan-400'
-                          }`}
-                        >
-                          {awaitingPromptText
-                            ? `${awaitingPromptText}${awaitingPromptText.endsWith(' ') ? '' : ' '}`
-                            : '>'}
-                        </span>
-                        <textarea
-                          ref={terminalInputRef}
-                          rows={1}
-                          value={terminalInputDraft}
-                          onChange={(e) => setTerminalInputDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.shiftKey) {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              void handleTerminalSubmitInput(false);
-                              return;
-                            }
-                            if (
-                              e.key === 'ArrowUp' &&
-                              !terminalInputDraft.includes('\n') &&
-                              inputHistory.length > 0
-                            ) {
-                              e.preventDefault();
-                              const nextIdx =
-                                historyCursor === -1
-                                  ? inputHistory.length - 1
-                                  : Math.max(0, historyCursor - 1);
-                              setHistoryCursor(nextIdx);
-                              setTerminalInputDraft(inputHistory[nextIdx] ?? '');
-                              return;
-                            }
-                            if (
-                              e.key === 'ArrowDown' &&
-                              !terminalInputDraft.includes('\n') &&
-                              historyCursor !== -1
-                            ) {
-                              e.preventDefault();
-                              if (historyCursor + 1 >= inputHistory.length) {
-                                setHistoryCursor(-1);
-                                setTerminalInputDraft('');
-                              } else {
-                                const nextIdx = historyCursor + 1;
-                                setHistoryCursor(nextIdx);
-                                setTerminalInputDraft(inputHistory[nextIdx] ?? '');
-                              }
-                            }
-                          }}
-                          placeholder={
-                            awaitingInput
-                              ? 'Type input and press Enter (Shift+Enter for new line)...'
-                              : 'Provide stdin input line(s) and press Enter to run...'
+                          key={seg.id}
+                          className={
+                            seg.kind === 'stderr' ? 'text-rose-400' : 'text-[#d4d4d4]'
                           }
-                          className="flex-1 bg-transparent font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none resize-y min-h-[20px] max-h-24"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleTerminalSubmitInput(false)}
-                          className={`px-2 py-0.5 rounded text-[10px] font-sans font-semibold flex items-center gap-1 cursor-pointer transition shrink-0 ${
-                            awaitingInput
-                              ? 'bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/40 text-amber-200'
-                              : 'bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200'
-                          }`}
-                          title="Submit input & run (Enter)"
                         >
-                          <CornerDownLeft className="w-2.5 h-2.5" />
-                          <span>{awaitingInput ? 'Send' : 'Run'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                          {seg.text}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="select-none shrink-0 mr-1.5">
+                        <span className="text-emerald-400 font-semibold">~/aether</span>{' '}
+                        <span className="text-slate-400">$</span>
+                      </span>
+                    )}
+                    <input
+                      ref={terminalInputRef}
+                      type="text"
+                      value={terminalDraft}
+                      onChange={(e) => setTerminalDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void handleTerminalLineSubmit(false);
+                          return;
+                        }
+                        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (terminalActive) {
+                            if (activeSessionIdRef.current) {
+                              void killInteractiveSession(activeSessionIdRef.current);
+                              activeSessionIdRef.current = null;
+                            }
+                            abortControllerRef.current?.abort();
+                            appendSegment('stderr', `${terminalDraft}^C\n`);
+                            setTerminalDraft('');
+                            setIsRunning(false);
+                            setAwaitingFallbackInput(false);
+                            setRunStatusText('');
+                          } else {
+                            appendSegment('prompt', `~/aether $ ${terminalDraft}^C\n`);
+                            setTerminalDraft('');
+                          }
+                          return;
+                        }
+                        if (e.ctrlKey && e.key.toLowerCase() === 'd') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (terminalActive) {
+                            void handleTerminalLineSubmit(true);
+                          }
+                          return;
+                        }
+                        if (e.ctrlKey && e.key.toLowerCase() === 'l' && !terminalActive) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleClearTerminal();
+                          return;
+                        }
+                        if (e.key === 'ArrowUp' && cmdHistory.length > 0) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const nextIdx =
+                            historyCursor === -1
+                              ? cmdHistory.length - 1
+                              : Math.max(0, historyCursor - 1);
+                          setHistoryCursor(nextIdx);
+                          setTerminalDraft(cmdHistory[nextIdx] ?? '');
+                          return;
+                        }
+                        if (e.key === 'ArrowDown' && historyCursor !== -1) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (historyCursor + 1 >= cmdHistory.length) {
+                            setHistoryCursor(-1);
+                            setTerminalDraft('');
+                          } else {
+                            const nextIdx = historyCursor + 1;
+                            setHistoryCursor(nextIdx);
+                            setTerminalDraft(cmdHistory[nextIdx] ?? '');
+                          }
+                          return;
+                        }
+                        // Prevent workspace block shortcuts from intercepting typing in terminal
+                        e.stopPropagation();
+                      }}
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      aria-label={terminalActive ? 'Terminal stdin' : 'Terminal command prompt'}
+                      className="flex-1 min-w-[4rem] bg-transparent border-0 outline-none p-0 m-0 text-[12.5px] leading-[19px] font-mono text-[#e5e7eb] caret-emerald-400"
+                    />
+                  </div>
                 </div>
               )}
             </div>

@@ -52,7 +52,9 @@ import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { ModeToggleButton, ModeStateIcon } from './ModeToggleButton';
 import { VoiceMicWaveformButton } from './VoiceMicWaveformButton';
-import { callGeminiChat, synthesizeStudyDocument, AVAILABLE_GEMINI_MODELS, getActiveGeminiApiKey } from '../utils/geminiClient';
+import { callGeminiChat, synthesizeStudyDocument, generateInteractiveSourceFaq, AVAILABLE_GEMINI_MODELS, getActiveGeminiApiKey } from '../utils/geminiClient';
+import type { SourceFaqConfig, SourceFaqSession } from '../types/faq';
+import { SourceFaqModal } from './SourceFaqModal';
 import { processAiMediaDirectives, buildTextPdfAttachment } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
 import {
@@ -955,6 +957,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     type?: StudioGeneratorKind;
     pdfAttachment?: ChatAttachment | null;
   } | null>(null);
+  const [faqModalState, setFaqModalState] = useState<{
+    isOpen: boolean;
+    initialSession: SourceFaqSession | null;
+  }>({ isOpen: false, initialSession: null });
   const [savedStudioItems, setSavedStudioItems] = useState<SavedStudioGeneratedItem[]>(
     () => initialWsMem?.savedStudioItems || []
   );
@@ -1497,6 +1503,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         e.preventDefault();
         e.stopPropagation();
         setPreviewSource(null);
+      } else if (faqModalState.isOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setFaqModalState((prev) => ({ ...prev, isOpen: false }));
       } else if (studioOutput) {
         e.preventDefault();
         e.stopPropagation();
@@ -1509,7 +1519,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [viewingAttachment, previewSource, studioOutput, showAddSourceModal]);
+  }, [viewingAttachment, previewSource, faqModalState.isOpen, studioOutput, showAddSourceModal]);
 
   // Attached files state (images, pdfs, txt, md, csv, code)
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -2366,7 +2376,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       return buildTextPdfAttachment(cleanedTitle, item.content, 0, {
         subtitle: subtitleByType[kind],
         metadataLines: [
-          { label: 'Edition', value: 'Aether Reference Manual (v2.75)' },
+          { label: 'Edition', value: 'Aether Reference Manual (v2.76)' },
           { label: 'Format', value: subtitleByType[kind] },
           { label: 'Scope', value: `${wordCount.toLocaleString()} Words · Comprehensive Reference Edition` },
           {
@@ -2423,6 +2433,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         title: '⚠️ Grounding Source Required',
         content: `Please select at least one active source or enable **Aether-Note Canvas Notes** in the **Sources Deck** on the left to generate structured syntheses and topic breakdowns.`,
       });
+      return;
+    }
+
+    if (type === 'faq') {
+      setFaqModalState({ isOpen: true, initialSession: null });
       return;
     }
 
@@ -4517,6 +4532,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                             onClick={() => {
                               setSavedStudioToSources(false);
                               setSavedStudioToOneNote(null);
+                              if (item.type === 'faq' && item.faqSession) {
+                                setFaqModalState({ isOpen: true, initialSession: item.faqSession });
+                                return;
+                              }
                               const pdfAtt = item.hasPdf || item.type === 'briefing_doc'
                                 ? buildPdfForStudioItem(item)
                                 : null;
@@ -4575,6 +4594,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                             onClick={() => {
                               setSavedStudioToSources(false);
                               setSavedStudioToOneNote(null);
+                              if (item.type === 'faq' && item.faqSession) {
+                                setFaqModalState({ isOpen: true, initialSession: item.faqSession });
+                                return;
+                              }
                               const pdfAtt = item.hasPdf || item.type === 'briefing_doc'
                                 ? buildPdfForStudioItem(item)
                                 : null;
@@ -5018,6 +5041,115 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           </div>,
           document.body
         )}
+
+      {/* Reworked Interactive Source FAQ Modal & Coding Lab */}
+      <SourceFaqModal
+        isOpen={faqModalState.isOpen}
+        onClose={() => setFaqModalState((prev) => ({ ...prev, isOpen: false }))}
+        darkMode={darkMode}
+        activePalette={activePalette}
+        workspaceTitle={
+          workspaceName?.trim() || effectiveGroundingSources[0]?.title || 'Source Research'
+        }
+        activeSources={effectiveGroundingSources.map((s) => ({
+          title: s.title,
+          content: s.content,
+        }))}
+        selectedModelId={selectedModel}
+        initialSession={faqModalState.initialSession}
+        onGenerateFaq={async (faqConfig: SourceFaqConfig) => {
+          if (selectedSources.length > 0) {
+            onTouchSources?.(selectedSources.map((s) => s.id));
+          }
+          const packed = packSourcesFairly(
+            effectiveGroundingSources.map((s) => ({ title: s.title, content: s.content })),
+            190_000
+          ).packedSources;
+          const session = await generateInteractiveSourceFaq({
+            sources: packed,
+            title: workspaceName?.trim() || effectiveGroundingSources[0]?.title || 'Source FAQ',
+            config: faqConfig,
+            model: selectedModel,
+          });
+          const { serializeFaqSessionToMarkdown } = await import('../types/faq');
+          const markdown = serializeFaqSessionToMarkdown(session);
+          const newSavedItem: SavedStudioGeneratedItem = {
+            id: `studio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            type: 'faq',
+            title: session.title,
+            content: markdown,
+            createdAt: session.createdAt,
+            sourceCount: session.sourceCount,
+            sourceNames: session.sourceNames,
+            hasPdf: false,
+            modelUsed: session.modelUsed || activeModelObj.name,
+            faqSession: session,
+          };
+          setSavedStudioItems((prev) => {
+            const next = [newSavedItem, ...prev].slice(0, 18);
+            patchNotebookLMViewMemory(workspaceId, { savedStudioItems: next });
+            return next;
+          });
+          return session;
+        }}
+        onPreviewPdf={(sess, md) => {
+          const att = buildPdfForStudioItem({
+            title: sess.title,
+            content: md,
+            type: 'faq',
+            sourceNames: sess.sourceNames,
+            modelUsed: sess.modelUsed,
+          });
+          setViewingAttachment(att);
+        }}
+        onDownloadPdf={(sess, md) => {
+          const att = buildPdfForStudioItem({
+            title: sess.title,
+            content: md,
+            type: 'faq',
+            sourceNames: sess.sourceNames,
+            modelUsed: sess.modelUsed,
+          });
+          handleDownloadAttachmentPdf(att);
+        }}
+        onSendToOneNote={
+          onUpdateOneNoteNotebooks
+            ? (sess, md) => {
+                const sourceHintStr =
+                  sess.sourceNames.slice(0, 6).join(', ') || 'Aether Studio FAQ';
+                const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
+                  oneNoteNotebooksRef.current,
+                  [
+                    {
+                      title: sess.title,
+                      markdown: md,
+                      sourceHint: sourceHintStr,
+                    },
+                  ],
+                  { workspaceId }
+                );
+                if (savedPages.length > 0) {
+                  onUpdateOneNoteNotebooks(updatedNotebooks);
+                  focusOneNotePage(workspaceId, savedPages[0]);
+                }
+              }
+            : undefined
+        }
+        onSaveToSources={(sess, md) => {
+          const cleanText = md.trim();
+          const words = cleanText.split(/\s+/).filter(Boolean).length;
+          onAddSource({
+            title: sess.title,
+            type: 'notes',
+            fullContent: cleanText,
+            excerpt: cleanText.replace(/[#*_>`-]/g, '').trim().slice(0, 150) + '...',
+            words,
+            selected: true,
+            isGenerated: true,
+            mimeType: 'text/html',
+          });
+        }}
+      />
 
       {/* Add Source Modal: Liquid Glass with Upload vs Write/Paste Tabs & Smooth Blur-In/Blur-Out */}
       {typeof document !== 'undefined' &&

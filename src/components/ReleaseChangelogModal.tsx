@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v276-source-faq-lab-vscode-terminal-rework',
+    category: 'ai',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 30, 2026 · v2.76',
+    tag: 'v2.76 Major Update',
+    title: 'Interactive Source FAQ Lab, Coding IDE with 12 Hidden Tests & VS Code Integrated PTY Terminal',
+    summary:
+      'Major Update (v2.76): completely reworks Source FAQ into a liquid-glass animated interactive lab (MCQ, MSQ, T/F, Assertion & Reason, QnA, Case Study, and Coding Questions with configurable FAQ size, an open VS Code IDE, 12 hidden sample test cases, and optimal solution reveal) while upgrading Aether-Note code blocks with 4-space Tab indent, language-aware bracket/quote auto-completion, local container runtime execution (eliminating 502/404 errors), and a real VS Code inline interactive PTY Terminal.',
+    bullets: [
+      'Reworked Source FAQ Pop-Up Lab & Configurable Size — Clicking Source FAQ launches a smooth liquid-glass configurator supporting MCQ, MSQ (multi-select), True/False, Assertion & Reason, QnA, Case Study, and Coding Questions alongside custom FAQ sizes (1–20 questions) and difficulty focus covering hard/vast cross-source topics and foundational essentials without repetition or out-of-context drift.',
+      'Interactive Answer Modes, QnA/Case Study Reveal & Open Coding IDE — MCQ, MSQ, T/F, and A&R feature animated option cards with dual-coded feedback; QnA & Case Study provide structured Reveal Answer drawers right beneath each prompt; Coding Questions deliver Problem Spec, Input/Output format, Operations, Sample Tests, an embedded VS Code IDE, 12 hidden sample test cases checked via single-compile evaluation, and Optimal Answer reveal.',
+      'VS Code Code Block Authoring Parity — Tab inserts 4 spaces (with Shift+Tab block outdent and Enter 3-line bracket/tag expansion) paired with language-aware bracket, quote, Python triple-quote docstring, C/C++ #include <>, and HTML closing tag auto-completion.',
+      'Genuine VS Code Inline Terminal & Local Server PTY Execution — Replaced separate stdin boxes with a true inline terminal cursor wired to real streaming server PTY sessions (/api/code/session/start) for C, C++, Python 3, Bash, and Node.js, eliminating sandbox 502/404 errors and supporting live scanf/cin/input prompts in real time.',
+    ],
+  },
+  {
     id: 'rel-v275-pro-trial-pdf-eclipse-generator-polish',
     category: 'ai',
     releaseGroup: 'dec25-late',
@@ -704,7 +720,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 30 · v2.75 · Update
+                        Dec 30 · v2.76 · Major Update
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
