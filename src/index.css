@@ -506,7 +506,7 @@ html[data-window-transitioning="true"] .gemini-stage-glow-orb[data-orb-active="t
   z-index: 2;
 }
 
-/* Smoothly fade out all hover glows during active scrolling anywhere in the workspace */
+/* Smoothly and slowly fade out all hover glows during active scrolling anywhere in the workspace */
 html[data-aether-scrolling="true"] .liquid-glass::before,
 html[data-aether-scrolling="true"] .liquid-glass::after,
 html[data-aether-scrolling="true"] .liquid-glass-tile::before,
@@ -524,7 +524,9 @@ html[data-aether-scrolling="true"] .eclipse-chat-window:hover::after,
 html[data-aether-scrolling="true"] .eclipse-spotlight-orb,
 html[data-aether-scrolling="true"] .notebook-deck-orb,
 html[data-aether-scrolling="true"] .creator-studio-orb,
+html[data-aether-scrolling="true"] .creation-stage-glow-orb,
 html[data-aether-scrolling="true"] .gemini-stage-glow-orb,
+html[data-aether-scrolling="true"] .glow-button > span::before,
 html[data-aether-scrolling="true"] .glow-button::before,
 html[data-aether-scrolling="true"] .glow-button::after,
 html[data-eclipse-scrolling="true"] .eclipse-chat-window::before,
@@ -532,7 +534,37 @@ html[data-eclipse-scrolling="true"] .eclipse-chat-window::after,
 html[data-eclipse-scrolling="true"] .eclipse-chat-window:hover::after,
 html[data-eclipse-scrolling="true"] .eclipse-spotlight-orb {
   opacity: 0 !important;
-  transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: opacity 0.85s cubic-bezier(0.45, 0, 0.55, 1) !important;
+}
+
+/* Slowly and smoothly fade hover glows back in after scrolling settles without slowing normal hover tracking */
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .liquid-glass::before,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .liquid-glass::after,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .liquid-glass-tile::before,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .liquid-glass-tile::after,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .aether-notebook-root .liquid-glass-tile::before,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .aether-notebook-root .liquid-glass-tile:hover::before,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .aether-notebook-root .liquid-glass-tile.glow-hover-active::before,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .aether-notebook-root .liquid-glass-tile::after,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .aether-notebook-root .liquid-glass-tile:hover::after,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .aether-notebook-root .liquid-glass-tile.glow-hover-active::after,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) nav.liquid-glass::before,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window::before,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window::after,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window:hover::after,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-spotlight-orb,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .notebook-deck-orb,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .creator-studio-orb,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .creation-stage-glow-orb,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .gemini-stage-glow-orb,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .glow-button > span::before,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .glow-button::before,
+html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .glow-button::after,
+html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window::before,
+html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window::after,
+html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window:hover::after,
+html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-spotlight-orb {
+  transition: opacity 1s cubic-bezier(0.45, 0, 0.55, 1) !important;
 }
 
 /* Rounded-full & Nav Capsule Edge Smoothing + Deep Frosted Glass Header Pill */

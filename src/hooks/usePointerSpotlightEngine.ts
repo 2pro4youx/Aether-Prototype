@@ -56,6 +56,7 @@ export function usePointerSpotlightEngine({
   const leftClickHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollGlowRafRef = useRef<number | null>(null);
   const scrollFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollRestoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isGlobalScrollingRef = useRef(false);
   const clickedCardRef = useRef<HTMLElement | null>(null);
 
@@ -954,14 +955,32 @@ export function usePointerSpotlightEngine({
       if (!isGlobalScrollingRef.current) return;
       isGlobalScrollingRef.current = false;
       rectEpoch += 1;
-      document.documentElement.removeAttribute('data-aether-scrolling');
-      if (scrollGlowRafRef.current === null) {
-        scrollGlowRafRef.current = requestAnimationFrame(syncGlowAfterScrollSettle);
+      if (scrollGlowRafRef.current !== null) {
+        cancelAnimationFrame(scrollGlowRafRef.current);
       }
+      scrollGlowRafRef.current = requestAnimationFrame(() => {
+        scrollGlowRafRef.current = null;
+        if (isGlobalScrollingRef.current) return;
+        syncGlowAfterScrollSettle();
+        if (scrollRestoreTimerRef.current !== null) {
+          clearTimeout(scrollRestoreTimerRef.current);
+        }
+        document.documentElement.setAttribute('data-aether-scroll-restoring', 'true');
+        document.documentElement.removeAttribute('data-aether-scrolling');
+        scrollRestoreTimerRef.current = setTimeout(() => {
+          scrollRestoreTimerRef.current = null;
+          document.documentElement.removeAttribute('data-aether-scroll-restoring');
+        }, 1060);
+      });
     };
 
     const handleScrollGlow = () => {
       if (activeTabRef.current === 'lander' || isLowEndActive()) return;
+      if (scrollRestoreTimerRef.current !== null) {
+        clearTimeout(scrollRestoreTimerRef.current);
+        scrollRestoreTimerRef.current = null;
+      }
+      document.documentElement.removeAttribute('data-aether-scroll-restoring');
       if (!isGlobalScrollingRef.current) {
         isGlobalScrollingRef.current = true;
         rectEpoch += 1;
@@ -970,7 +989,7 @@ export function usePointerSpotlightEngine({
       if (scrollFadeTimerRef.current !== null) {
         clearTimeout(scrollFadeTimerRef.current);
       }
-      scrollFadeTimerRef.current = setTimeout(finishGlobalScrollFade, 240);
+      scrollFadeTimerRef.current = setTimeout(finishGlobalScrollFade, 260);
     };
 
     const handlePointerUp = (e: MouseEvent | PointerEvent) => {
@@ -1171,8 +1190,13 @@ export function usePointerSpotlightEngine({
         clearTimeout(scrollFadeTimerRef.current);
         scrollFadeTimerRef.current = null;
       }
+      if (scrollRestoreTimerRef.current) {
+        clearTimeout(scrollRestoreTimerRef.current);
+        scrollRestoreTimerRef.current = null;
+      }
       isGlobalScrollingRef.current = false;
       document.documentElement.removeAttribute('data-aether-scrolling');
+      document.documentElement.removeAttribute('data-aether-scroll-restoring');
       if (pointerRafRef.current) cancelAnimationFrame(pointerRafRef.current);
       if (clickGlowRaf1) cancelAnimationFrame(clickGlowRaf1);
       if (clickGlowSettleTimer) window.clearTimeout(clickGlowSettleTimer);

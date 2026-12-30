@@ -102,23 +102,32 @@ export function applyBoardPresetToState(
   const titleMatchByLower = new Map<string, string>();
   nextCols.forEach((c) => titleMatchByLower.set(c.title.trim().toLowerCase(), c.id));
 
-  const nextItems = current.items.map((it) => {
-    const oldCol = oldCols.find((c) => c.id === it.columnId);
+  const mapColId = (oldColId?: string): string | undefined => {
+    if (!oldColId) return undefined;
+    const oldCol = oldCols.find((c) => c.id === oldColId);
     const oldTitleLower = oldCol?.title.trim().toLowerCase() || '';
     const sameTitleTarget = oldTitleLower ? titleMatchByLower.get(oldTitleLower) : undefined;
-    if (sameTitleTarget) {
-      return { ...it, columnId: sameTitleTarget };
-    }
-    const oldIdx = oldIndexByColId.get(it.columnId) ?? 0;
+    if (sameTitleTarget) return sameTitleTarget;
+    const oldIdx = oldIndexByColId.get(oldColId) ?? 0;
     if (oldCols.length > 1 && oldIdx === oldCols.length - 1) {
-      return { ...it, columnId: nextCols[nextCols.length - 1].id };
+      return nextCols[nextCols.length - 1].id;
     }
     const ratio = oldCols.length > 1 ? oldIdx / (oldCols.length - 1) : 0;
     const mappedIdx = Math.min(
       nextCols.length - 1,
       Math.max(0, Math.round(ratio * (nextCols.length - 1)))
     );
-    return { ...it, columnId: nextCols[mappedIdx].id };
+    return nextCols[mappedIdx].id;
+  };
+
+  const nextItems = current.items.map((it) => {
+    const mappedCol = mapColId(it.columnId) || nextCols[0].id;
+    const mappedTarget = it.targetColumnId ? mapColId(it.targetColumnId) : undefined;
+    return {
+      ...it,
+      columnId: mappedCol,
+      ...(mappedTarget && mappedTarget !== mappedCol ? { targetColumnId: mappedTarget } : { targetColumnId: undefined }),
+    };
   });
 
   return normalizeBoardState({
@@ -143,18 +152,23 @@ export function normalizeBoardState(raw: unknown): BoardState {
   const defaultCols = createDefaultBoardColumns();
 
   const seenColIds = new Set<string>();
-  const columns: BoardColumn[] = rawCols
+  const prelimColumns: BoardColumn[] = rawCols
     .filter((c): c is BoardColumn => Boolean(c && typeof c === 'object' && typeof c.title === 'string'))
     .map((c, idx) => {
       const id =
         typeof c.id === 'string' && c.id.trim()
           ? c.id.trim()
           : `col-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+      const rawNextId =
+        typeof c.nextColumnId === 'string' && c.nextColumnId.trim()
+          ? c.nextColumnId.trim()
+          : undefined;
       return {
         id,
         title: c.title.trim() || `Stage ${idx + 1}`,
         color: sanitizeHexColor(c.color, BOARD_COLOR_SWATCHES[idx % BOARD_COLOR_SWATCHES.length].hex),
         order: typeof c.order === 'number' && Number.isFinite(c.order) ? c.order : idx,
+        ...(rawNextId ? { nextColumnId: rawNextId } : {}),
       };
     })
     .filter((c) => {
@@ -165,8 +179,16 @@ export function normalizeBoardState(raw: unknown): BoardState {
     .sort((a, b) => a.order - b.order)
     .map((c, idx) => ({ ...c, order: idx }));
 
-  const finalColumns = columns.length > 0 ? columns : defaultCols;
-  const validColIds = new Set(finalColumns.map((c) => c.id));
+  const baseColumns = prelimColumns.length > 0 ? prelimColumns : defaultCols;
+  const validColIds = new Set(baseColumns.map((c) => c.id));
+  const finalColumns: BoardColumn[] = baseColumns.map((c) => {
+    if (c.nextColumnId && validColIds.has(c.nextColumnId) && c.nextColumnId !== c.id) {
+      return c;
+    }
+    const { nextColumnId: _dropped, ...rest } = c;
+    return rest;
+  });
+
   const fallbackColId = finalColumns[0].id;
 
   const rawItems = Array.isArray(obj.items) ? obj.items : [];
@@ -189,12 +211,22 @@ export function normalizeBoardState(raw: unknown): BoardState {
             .filter((ch) => ch.text.length > 0)
         : undefined;
 
+      const resolvedColId =
+        typeof it.columnId === 'string' && validColIds.has(it.columnId)
+          ? it.columnId
+          : fallbackColId;
+      const rawTargetId =
+        typeof it.targetColumnId === 'string' && it.targetColumnId.trim()
+          ? it.targetColumnId.trim()
+          : undefined;
+      const resolvedTargetId =
+        rawTargetId && validColIds.has(rawTargetId) && rawTargetId !== resolvedColId
+          ? rawTargetId
+          : undefined;
+
       return {
         id,
-        columnId:
-          typeof it.columnId === 'string' && validColIds.has(it.columnId)
-            ? it.columnId
-            : fallbackColId,
+        columnId: resolvedColId,
         title: it.title.trim() || 'Untitled Task',
         ...(typeof it.notes === 'string' && it.notes.trim() ? { notes: it.notes.trim() } : {}),
         ...(typeof it.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(it.color.trim())
@@ -206,6 +238,7 @@ export function normalizeBoardState(raw: unknown): BoardState {
             : Date.now(),
         order: typeof it.order === 'number' && Number.isFinite(it.order) ? it.order : idx,
         ...(checklist && checklist.length > 0 ? { checklist } : {}),
+        ...(resolvedTargetId ? { targetColumnId: resolvedTargetId } : {}),
       };
     })
     .filter((it) => {
@@ -216,6 +249,36 @@ export function normalizeBoardState(raw: unknown): BoardState {
     .sort((a, b) => a.order - b.order);
 
   return { columns: finalColumns, items };
+}
+
+export function resolveBoardCompletionTarget(
+  item: BoardTaskItem,
+  columns: BoardColumn[]
+): { targetColumn: BoardColumn | null; source: 'task-link' | 'column-link' | 'sequence' | null } {
+  if (columns.length === 0) return { targetColumn: null, source: null };
+  const colById = new Map(columns.map((c) => [c.id, c]));
+
+  if (item.targetColumnId && item.targetColumnId !== item.columnId) {
+    const linked = colById.get(item.targetColumnId);
+    if (linked) return { targetColumn: linked, source: 'task-link' };
+  }
+
+  const colIndex = columns.findIndex((c) => c.id === item.columnId);
+  if (colIndex === -1) return { targetColumn: null, source: null };
+
+  const currentCol = columns[colIndex];
+  if (currentCol.nextColumnId && currentCol.nextColumnId !== currentCol.id) {
+    const colLinked = colById.get(currentCol.nextColumnId);
+    if (colLinked) return { targetColumn: colLinked, source: 'column-link' };
+  }
+
+  if (colIndex < columns.length - 1) {
+    return { targetColumn: columns[colIndex + 1], source: 'sequence' };
+  }
+  if (columns.length > 1) {
+    return { targetColumn: columns[colIndex - 1], source: 'sequence' };
+  }
+  return { targetColumn: null, source: null };
 }
 
 export function mergeBoardStates(primary: BoardState, secondary?: BoardState | null): BoardState {
@@ -243,7 +306,7 @@ export function mergeBoardStates(primary: BoardState, secondary?: BoardState | n
     validColIds.has(it.columnId) ? it : { ...it, columnId: fallbackColId }
   );
 
-  return { columns, items };
+  return normalizeBoardState({ columns, items });
 }
 
 export function formatBoardItemTimestamp(ts: number): string {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useRef, useEffect } from 'react';
+import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence, Reorder, useDragControls } from 'motion/react';
 import confetti from 'canvas-confetti';
 import {
@@ -14,6 +14,9 @@ import {
   Palette,
   GripVertical,
   Sparkles,
+  Link2,
+  Unlink,
+  RotateCcw,
 } from 'lucide-react';
 import {
   BoardChecklistItem,
@@ -29,6 +32,7 @@ import {
   createDefaultBoardState,
   formatBoardItemTimestamp,
   normalizeBoardState,
+  resolveBoardCompletionTarget,
 } from '../../utils/boardState';
 import { useLowEndMode } from '../../utils/lowEndMode';
 import { DashboardModal } from './DashboardModal';
@@ -76,6 +80,56 @@ export const BoardCard: React.FC<BoardCardProps> = React.memo(
     // Inline color swatch popover per column + board category presets popover
     const [colorMenuColId, setColorMenuColId] = useState<string | null>(null);
     const [showPresetMenu, setShowPresetMenu] = useState(false);
+
+    // Interactive Linking Arrows Mode (column -> column & task -> column completion routing)
+    type ActiveLinkSource = {
+      kind: 'column' | 'item';
+      id: string;
+      sourceColId: string;
+      label: string;
+      color: string;
+    };
+    type RenderedArrow = {
+      id: string;
+      kind: 'column' | 'item' | 'default';
+      sourceId: string;
+      targetId: string;
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+      midX: number;
+      midY: number;
+      d: string;
+      angleDeg: number;
+      colorStart: string;
+      colorEnd: string;
+      label: string;
+    };
+
+    const [isLinkMode, setIsLinkMode] = useState(false);
+    const [linkSource, setLinkSource] = useState<ActiveLinkSource | null>(null);
+    const [isDraggingLink, setIsDraggingLink] = useState(false);
+    const [linkPointerPos, setLinkPointerPos] = useState<{ x: number; y: number } | null>(null);
+    const [hoveredTargetColId, setHoveredTargetColId] = useState<string | null>(null);
+    const [hoveredArrowId, setHoveredArrowId] = useState<string | null>(null);
+    const [justLinkedColId, setJustLinkedColId] = useState<string | null>(null);
+    const [renderedArrows, setRenderedArrows] = useState<RenderedArrow[]>([]);
+    const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+
+    const boardCanvasWrapRef = useRef<HTMLDivElement | null>(null);
+    const portElMapRef = useRef<Map<string, HTMLElement>>(new Map());
+    const linkDragOriginRef = useRef<{ x: number; y: number; didDrag: boolean } | null>(null);
+    const linkMeasureRafRef = useRef<number | null>(null);
+    const linkFlashTimerRef = useRef<number | null>(null);
+
+    const registerPortEl = useCallback((key: string, el: HTMLElement | null) => {
+      if (el) {
+        portElMapRef.current.set(key, el);
+      } else {
+        portElMapRef.current.delete(key);
+      }
+    }, []);
 
     useEffect(() => {
       if (quickAddColumnId) {
@@ -143,23 +197,492 @@ export const BoardCard: React.FC<BoardCardProps> = React.memo(
       requestAnimationFrame(() => quickAddInputRef.current?.focus());
     };
 
+    const customLinkCount = useMemo(() => {
+      const colLinks = columns.filter((c) => Boolean(c.nextColumnId)).length;
+      const itemLinks = items.filter((it) => Boolean(it.targetColumnId)).length;
+      return colLinks + itemLinks;
+    }, [columns, items]);
+
+    const colByIdMap = useMemo(() => {
+      return new Map(columns.map((c) => [c.id, c]));
+    }, [columns]);
+
+    const handleSetCompletionLink = useCallback(
+      (source: ActiveLinkSource, targetColId: string) => {
+        if (!targetColId || targetColId === source.sourceColId) return;
+        if (!colByIdMap.has(targetColId)) return;
+
+        if (source.kind === 'column') {
+          const nextCols = columns.map((c) =>
+            c.id === source.id ? { ...c, nextColumnId: targetColId } : c
+          );
+          commitState(nextCols, items);
+        } else {
+          const nextItems = items.map((it) =>
+            it.id === source.id ? { ...it, targetColumnId: targetColId } : it
+          );
+          commitState(columns, nextItems);
+        }
+
+        setJustLinkedColId(targetColId);
+        if (linkFlashTimerRef.current) window.clearTimeout(linkFlashTimerRef.current);
+        linkFlashTimerRef.current = window.setTimeout(() => {
+          setJustLinkedColId(null);
+        }, 620);
+      },
+      [colByIdMap, columns, items]
+    );
+
+    const handleRemoveLink = useCallback(
+      (kind: 'column' | 'item', sourceId: string) => {
+        if (kind === 'column') {
+          const nextCols = columns.map((c) => {
+            if (c.id !== sourceId) return c;
+            const { nextColumnId: _removed, ...rest } = c;
+            return rest;
+          });
+          commitState(nextCols, items);
+        } else {
+          const nextItems = items.map((it) => {
+            if (it.id !== sourceId) return it;
+            const { targetColumnId: _removed, ...rest } = it;
+            return rest;
+          });
+          commitState(columns, nextItems);
+        }
+        setHoveredArrowId(null);
+      },
+      [columns, items]
+    );
+
+    const handleClearAllLinks = useCallback(() => {
+      const nextCols = columns.map(({ nextColumnId: _removed, ...rest }) => rest);
+      const nextItems = items.map(({ targetColumnId: _removed, ...rest }) => rest);
+      commitState(nextCols, nextItems);
+      setLinkSource(null);
+      setHoveredArrowId(null);
+    }, [columns, items]);
+
+    const recomputeArrowPositions = useCallback(() => {
+      const wrap = boardCanvasWrapRef.current;
+      if (!wrap || !isLinkMode) {
+        setRenderedArrows([]);
+        return;
+      }
+
+      const wrapRect = wrap.getBoundingClientRect();
+      if (wrapRect.width <= 0 || wrapRect.height <= 0) return;
+      setCanvasSize((prev) =>
+        Math.abs(prev.w - wrapRect.width) < 1 && Math.abs(prev.h - wrapRect.height) < 1
+          ? prev
+          : { w: wrapRect.width, h: wrapRect.height }
+      );
+
+      const arrows: RenderedArrow[] = [];
+
+      const getColumnBox = (colId: string) => {
+        const colEl = portElMapRef.current.get(`col-box:${colId}`);
+        if (!colEl) return null;
+        const r = colEl.getBoundingClientRect();
+        return {
+          left: r.left - wrapRect.left,
+          right: r.right - wrapRect.left,
+          top: r.top - wrapRect.top,
+          bottom: r.bottom - wrapRect.top,
+          centerX: (r.left + r.right) / 2 - wrapRect.left,
+        };
+      };
+
+      // 1. Column -> Column arrows (explicit custom links + subtle default sequence guides)
+      columns.forEach((col, colIdx) => {
+        const isCustom = Boolean(col.nextColumnId && colByIdMap.has(col.nextColumnId));
+        const targetCol = isCustom
+          ? colByIdMap.get(col.nextColumnId!)!
+          : colIdx < columns.length - 1
+          ? columns[colIdx + 1]
+          : null;
+
+        if (!targetCol || targetCol.id === col.id) return;
+
+        const outEl = portElMapRef.current.get(`col-out:${col.id}`);
+        const inEl = portElMapRef.current.get(`col-in:${targetCol.id}`);
+        if (!outEl || !inEl) return;
+
+        const outR = outEl.getBoundingClientRect();
+        const inR = inEl.getBoundingClientRect();
+
+        const fromX = (outR.left + outR.right) / 2 - wrapRect.left;
+        const fromY = (outR.top + outR.bottom) / 2 - wrapRect.top;
+        const toX = (inR.left + inR.right) / 2 - wrapRect.left;
+        const toY = Math.max(8, inR.top - wrapRect.top + 3);
+
+        // Skip if both endpoints sit cleanly offscreen horizontally
+        if (
+          (fromX < -40 && toX < -40) ||
+          (fromX > wrapRect.width + 40 && toX > wrapRect.width + 40)
+        ) {
+          return;
+        }
+
+        const span = Math.abs(toX - fromX);
+        const arcLift = isCustom
+          ? Math.min(46, 20 + span * 0.08)
+          : Math.min(26, 14 + span * 0.05);
+        const ctrlY1 = Math.max(4, fromY - arcLift);
+        const ctrlY2 = Math.max(4, toY - arcLift);
+        const d = `M ${fromX.toFixed(1)} ${fromY.toFixed(1)} C ${fromX.toFixed(1)} ${ctrlY1.toFixed(
+          1
+        )}, ${toX.toFixed(1)} ${ctrlY2.toFixed(1)}, ${toX.toFixed(1)} ${toY.toFixed(1)}`;
+        const midX = (fromX + toX) / 2;
+        const midY = Math.max(10, (fromY + toY) / 2 - arcLift * 0.72);
+
+        arrows.push({
+          id: isCustom ? `col:${col.id}` : `default:${col.id}`,
+          kind: isCustom ? 'column' : 'default',
+          sourceId: col.id,
+          targetId: targetCol.id,
+          fromX,
+          fromY,
+          toX,
+          toY,
+          midX,
+          midY,
+          d,
+          angleDeg: 90,
+          colorStart: col.color,
+          colorEnd: targetCol.color,
+          label: `${col.title} → ${targetCol.title}`,
+        });
+      });
+
+      // 2. Task -> Column arrows (per-task override routing)
+      items.forEach((item) => {
+        if (!item.targetColumnId || item.targetColumnId === item.columnId) return;
+        const targetCol = colByIdMap.get(item.targetColumnId);
+        if (!targetCol) return;
+
+        const outEl = portElMapRef.current.get(`item-out:${item.id}`);
+        const targetBox = getColumnBox(targetCol.id);
+        const sourceBox = getColumnBox(item.columnId);
+        if (!outEl || !targetBox) return;
+
+        const outR = outEl.getBoundingClientRect();
+        const rawFromX = (outR.left + outR.right) / 2 - wrapRect.left;
+        const rawFromY = (outR.top + outR.bottom) / 2 - wrapRect.top;
+
+        // Hide task arrow if card is scrolled outside its column's visible body
+        if (sourceBox && (rawFromY < sourceBox.top + 38 || rawFromY > sourceBox.bottom - 6)) {
+          return;
+        }
+
+        const goingRight = rawFromX < targetBox.centerX;
+        const fromX = rawFromX;
+        const fromY = rawFromY;
+        const toX = goingRight ? targetBox.left + 4 : targetBox.right - 4;
+        const toY = Math.max(targetBox.top + 46, Math.min(targetBox.bottom - 18, fromY));
+
+        if (
+          (fromX < -40 && toX < -40) ||
+          (fromX > wrapRect.width + 40 && toX > wrapRect.width + 40)
+        ) {
+          return;
+        }
+
+        const dir = goingRight ? 1 : -1;
+        const ctrlOffset = Math.max(38, Math.abs(toX - fromX) * 0.48);
+        const d = `M ${fromX.toFixed(1)} ${fromY.toFixed(1)} C ${(fromX + ctrlOffset * dir).toFixed(
+          1
+        )} ${fromY.toFixed(1)}, ${(toX - ctrlOffset * dir).toFixed(1)} ${toY.toFixed(
+          1
+        )}, ${toX.toFixed(1)} ${toY.toFixed(1)}`;
+
+        const sourceCol = colByIdMap.get(item.columnId);
+        arrows.push({
+          id: `item:${item.id}`,
+          kind: 'item',
+          sourceId: item.id,
+          targetId: targetCol.id,
+          fromX,
+          fromY,
+          toX,
+          toY,
+          midX: (fromX + toX) / 2,
+          midY: (fromY + toY) / 2,
+          d,
+          angleDeg: goingRight ? 0 : 180,
+          colorStart: item.color || sourceCol?.color || activePalette.primary,
+          colorEnd: targetCol.color,
+          label: `${item.title} → ${targetCol.title}`,
+        });
+      });
+
+      setRenderedArrows(arrows);
+    }, [isLinkMode, columns, items, colByIdMap, activePalette.primary]);
+
+    const scheduleArrowMeasure = useCallback(() => {
+      if (linkMeasureRafRef.current !== null) return;
+      linkMeasureRafRef.current = requestAnimationFrame(() => {
+        linkMeasureRafRef.current = null;
+        recomputeArrowPositions();
+      });
+    }, [recomputeArrowPositions]);
+
+    // Keep arrows synchronized with scroll, resize, Framer spring settle, and state updates
+    useEffect(() => {
+      if (!isLinkMode) {
+        setRenderedArrows([]);
+        setLinkSource(null);
+        setIsDraggingLink(false);
+        setLinkPointerPos(null);
+        setHoveredTargetColId(null);
+        setHoveredArrowId(null);
+        return;
+      }
+
+      scheduleArrowMeasure();
+      const settleTimers = [110, 260, 420].map((ms) =>
+        window.setTimeout(() => scheduleArrowMeasure(), ms)
+      );
+
+      const wrap = boardCanvasWrapRef.current;
+      let ro: ResizeObserver | null = null;
+      if (wrap && typeof ResizeObserver !== 'undefined') {
+        ro = new ResizeObserver(() => scheduleArrowMeasure());
+        ro.observe(wrap);
+      }
+
+      const onCaptureScroll = () => scheduleArrowMeasure();
+      wrap?.addEventListener('scroll', onCaptureScroll, { capture: true, passive: true });
+      window.addEventListener('resize', scheduleArrowMeasure, { passive: true });
+
+      return () => {
+        settleTimers.forEach((t) => window.clearTimeout(t));
+        if (linkMeasureRafRef.current !== null) {
+          cancelAnimationFrame(linkMeasureRafRef.current);
+          linkMeasureRafRef.current = null;
+        }
+        ro?.disconnect();
+        wrap?.removeEventListener('scroll', onCaptureScroll, { capture: true });
+        window.removeEventListener('resize', scheduleArrowMeasure);
+      };
+    }, [isLinkMode, columns, items, scheduleArrowMeasure]);
+
+    // Escape cancels active link source first, or exits Link Mode
+    useEffect(() => {
+      if (!isLinkMode) return;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          if (linkSource) {
+            setLinkSource(null);
+            setIsDraggingLink(false);
+            setLinkPointerPos(null);
+            setHoveredTargetColId(null);
+          } else {
+            setIsLinkMode(false);
+          }
+        }
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isLinkMode, linkSource]);
+
+    // Live rubber-band pointer tracking for both click-to-link preview & drag-to-link release
+    useEffect(() => {
+      if (!isLinkMode || !linkSource) return;
+
+      const resolveColumnUnderPointer = (clientX: number, clientY: number): string | null => {
+        for (const col of columns) {
+          if (col.id === linkSource.sourceColId) continue;
+          const boxEl = portElMapRef.current.get(`col-box:${col.id}`);
+          if (!boxEl) continue;
+          const r = boxEl.getBoundingClientRect();
+          if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+            return col.id;
+          }
+        }
+        return null;
+      };
+
+      const onPointerMove = (e: PointerEvent) => {
+        const wrap = boardCanvasWrapRef.current;
+        if (!wrap) return;
+        const wrapRect = wrap.getBoundingClientRect();
+        setLinkPointerPos({
+          x: e.clientX - wrapRect.left,
+          y: e.clientY - wrapRect.top,
+        });
+
+        if (linkDragOriginRef.current && !linkDragOriginRef.current.didDrag) {
+          const dist = Math.hypot(
+            e.clientX - linkDragOriginRef.current.x,
+            e.clientY - linkDragOriginRef.current.y
+          );
+          if (dist > 6) {
+            linkDragOriginRef.current.didDrag = true;
+            setIsDraggingLink(true);
+          }
+        }
+
+        const hitColId = resolveColumnUnderPointer(e.clientX, e.clientY);
+        setHoveredTargetColId((prev) => (prev === hitColId ? prev : hitColId));
+      };
+
+      const onPointerUp = (e: PointerEvent) => {
+        const dragOrigin = linkDragOriginRef.current;
+        linkDragOriginRef.current = null;
+        if (!dragOrigin || !dragOrigin.didDrag) {
+          setIsDraggingLink(false);
+          return;
+        }
+        const hitColId = resolveColumnUnderPointer(e.clientX, e.clientY);
+        if (hitColId && hitColId !== linkSource.sourceColId) {
+          handleSetCompletionLink(linkSource, hitColId);
+        }
+        setIsDraggingLink(false);
+        setLinkSource(null);
+        setLinkPointerPos(null);
+        setHoveredTargetColId(null);
+      };
+
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+      window.addEventListener('pointerup', onPointerUp);
+      return () => {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+      };
+    }, [isLinkMode, linkSource, columns, handleSetCompletionLink]);
+
+    const beginLinkSelection = useCallback(
+      (source: ActiveLinkSource, clientX: number, clientY: number) => {
+        const wrap = boardCanvasWrapRef.current;
+        if (wrap) {
+          const r = wrap.getBoundingClientRect();
+          setLinkPointerPos({ x: clientX - r.left, y: clientY - r.top });
+        }
+        linkDragOriginRef.current = { x: clientX, y: clientY, didDrag: false };
+        setLinkSource(source);
+        setHoveredTargetColId(null);
+      },
+      []
+    );
+
+    const livePreviewArrow = useMemo(() => {
+      if (!isLinkMode || !linkSource || !linkPointerPos) return null;
+      const wrap = boardCanvasWrapRef.current;
+      const outEl = portElMapRef.current.get(
+        linkSource.kind === 'column' ? `col-out:${linkSource.id}` : `item-out:${linkSource.id}`
+      );
+      if (!wrap || !outEl) return null;
+
+      const wrapRect = wrap.getBoundingClientRect();
+      const outR = outEl.getBoundingClientRect();
+      const fromX = (outR.left + outR.right) / 2 - wrapRect.left;
+      const fromY = (outR.top + outR.bottom) / 2 - wrapRect.top;
+
+      let toX = linkPointerPos.x;
+      let toY = linkPointerPos.y;
+      let colorEnd = activePalette.accent;
+
+      if (hoveredTargetColId) {
+        const targetCol = colByIdMap.get(hoveredTargetColId);
+        const colBox = portElMapRef.current.get(`col-box:${hoveredTargetColId}`);
+        const inEl = portElMapRef.current.get(`col-in:${hoveredTargetColId}`);
+        if (targetCol) colorEnd = targetCol.color;
+        if (linkSource.kind === 'column' && inEl) {
+          const inR = inEl.getBoundingClientRect();
+          toX = (inR.left + inR.right) / 2 - wrapRect.left;
+          toY = Math.max(8, inR.top - wrapRect.top + 3);
+        } else if (colBox) {
+          const bR = colBox.getBoundingClientRect();
+          const boxLeft = bR.left - wrapRect.left;
+          const boxRight = bR.right - wrapRect.left;
+          const boxTop = bR.top - wrapRect.top;
+          const boxBottom = bR.bottom - wrapRect.top;
+          const boxCenter = (boxLeft + boxRight) / 2;
+          toX = fromX < boxCenter ? boxLeft + 4 : boxRight - 4;
+          toY = Math.max(boxTop + 46, Math.min(boxBottom - 18, fromY));
+        }
+      }
+
+      if (linkSource.kind === 'column') {
+        const arcLift = Math.min(46, 20 + Math.abs(toX - fromX) * 0.08);
+        const ctrlY1 = Math.max(4, fromY - arcLift);
+        const ctrlY2 = Math.max(4, toY - arcLift);
+        const angleDeg = hoveredTargetColId
+          ? 90
+          : toY > ctrlY2
+          ? 90
+          : (Math.atan2(toY - fromY, toX - fromX) * 180) / Math.PI;
+        return {
+          d: `M ${fromX.toFixed(1)} ${fromY.toFixed(1)} C ${fromX.toFixed(1)} ${ctrlY1.toFixed(
+            1
+          )}, ${toX.toFixed(1)} ${ctrlY2.toFixed(1)}, ${toX.toFixed(1)} ${toY.toFixed(1)}`,
+          fromX,
+          fromY,
+          toX,
+          toY,
+          angleDeg,
+          colorStart: linkSource.color,
+          colorEnd,
+          snapped: Boolean(hoveredTargetColId),
+        };
+      }
+
+      const dir = toX >= fromX ? 1 : -1;
+      const ctrlOffset = Math.max(36, Math.abs(toX - fromX) * 0.45);
+      const ctrlX2 = toX - ctrlOffset * dir;
+      const angleDeg = dir > 0 ? 0 : 180;
+      return {
+        d: `M ${fromX.toFixed(1)} ${fromY.toFixed(1)} C ${(fromX + ctrlOffset * dir).toFixed(
+          1
+        )} ${fromY.toFixed(1)}, ${ctrlX2.toFixed(1)} ${toY.toFixed(1)}, ${toX.toFixed(
+          1
+        )} ${toY.toFixed(1)}`,
+        fromX,
+        fromY,
+        toX,
+        toY,
+        angleDeg,
+        colorStart: linkSource.color,
+        colorEnd,
+        snapped: Boolean(hoveredTargetColId),
+      };
+    }, [isLinkMode, linkSource, linkPointerPos, hoveredTargetColId, colByIdMap, activePalette.accent]);
+
     const handleProgressTask = (item: BoardTaskItem, direction: 1 | -1 = 1) => {
       const colIndex = columns.findIndex((c) => c.id === item.columnId);
       if (colIndex === -1) return;
 
-      let targetColIndex = colIndex + direction;
-      if (direction === 1 && colIndex === columns.length - 1) {
-        // Already in the final ("Done") category: clicking toggles back one step if available
-        if (columns.length <= 1) return;
-        targetColIndex = colIndex - 1;
-      }
-      if (targetColIndex < 0 || targetColIndex >= columns.length) return;
+      let targetCol: BoardColumn | null = null;
+      let usedTaskLink = false;
 
-      const targetCol = columns[targetColIndex];
-      const targetOrder = (itemsByColumn.get(targetCol.id)?.length ?? 0);
-      const nextItems = items.map((it) =>
-        it.id === item.id ? { ...it, columnId: targetCol.id, order: targetOrder } : it
-      );
+      if (direction === 1) {
+        const resolved = resolveBoardCompletionTarget(item, columns);
+        targetCol = resolved.targetColumn;
+        usedTaskLink = resolved.source === 'task-link';
+      } else {
+        const prevIdx = colIndex - 1;
+        if (prevIdx >= 0) {
+          targetCol = columns[prevIdx];
+        }
+      }
+
+      if (!targetCol || targetCol.id === item.columnId) return;
+
+      const targetColIndex = columns.findIndex((c) => c.id === targetCol!.id);
+      const targetOrder = itemsByColumn.get(targetCol.id)?.length ?? 0;
+      const nextItems = items.map((it) => {
+        if (it.id !== item.id) return it;
+        const nextItem: BoardTaskItem = {
+          ...it,
+          columnId: targetCol!.id,
+          order: targetOrder,
+        };
+        if (usedTaskLink) {
+          delete nextItem.targetColumnId;
+        }
+        return nextItem;
+      });
       commitState(columns, nextItems);
 
       // Subtle celebration when reaching the final category
@@ -263,12 +786,16 @@ export const BoardCard: React.FC<BoardCardProps> = React.memo(
       commitState(remainingCols, nextItems);
     };
 
+    // Task modal optional link override
+    const [taskModalTargetColId, setTaskModalTargetColId] = useState<string>('');
+
     const openEditTaskModal = (item: BoardTaskItem) => {
       setEditingTaskItem(item);
       setTaskModalTitle(item.title);
       setTaskModalNotes(item.notes || '');
       setTaskModalColumnId(item.columnId);
       setTaskModalColor(item.color || '');
+      setTaskModalTargetColId(item.targetColumnId || '');
       setTaskModalChecklist(item.checklist ? item.checklist.map((ch) => ({ ...ch })) : []);
       setNewChecklistLine('');
     };
@@ -276,15 +803,23 @@ export const BoardCard: React.FC<BoardCardProps> = React.memo(
     const handleSaveTaskModal = (e: React.FormEvent) => {
       e.preventDefault();
       if (!editingTaskItem || !taskModalTitle.trim()) return;
+      const effectiveColId = taskModalColumnId || editingTaskItem.columnId;
+      const validTarget =
+        taskModalTargetColId &&
+        taskModalTargetColId !== effectiveColId &&
+        columns.some((c) => c.id === taskModalTargetColId)
+          ? taskModalTargetColId
+          : undefined;
       const nextItems = items.map((it) =>
         it.id === editingTaskItem.id
           ? {
               ...it,
               title: taskModalTitle.trim(),
               notes: taskModalNotes.trim() || undefined,
-              columnId: taskModalColumnId || it.columnId,
+              columnId: effectiveColId,
               color: taskModalColor || undefined,
               checklist: taskModalChecklist.length > 0 ? taskModalChecklist : undefined,
+              targetColumnId: validTarget,
             }
           : it
       );
@@ -349,6 +884,59 @@ export const BoardCard: React.FC<BoardCardProps> = React.memo(
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setIsLinkMode((v) => !v);
+                setShowPresetMenu(false);
+                setColorMenuColId(null);
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              title={
+                isLinkMode
+                  ? 'Exit arrow linking mode (Esc)'
+                  : 'Link columns or tasks with arrows to choose where ticked tasks go'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition cursor-pointer whitespace-nowrap active:scale-[0.97] ${
+                isLinkMode
+                  ? 'text-slate-950 font-semibold border-transparent'
+                  : darkMode
+                  ? 'bg-white/[0.05] border-white/15 text-slate-200 hover:bg-white/10'
+                  : 'bg-white/85 border-slate-300 text-slate-700 hover:bg-white'
+              }`}
+              style={
+                isLinkMode
+                  ? {
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      boxShadow: lowEndMode ? undefined : `0 0 18px ${activePalette.primary}55`,
+                    }
+                  : customLinkCount > 0
+                  ? {
+                      borderColor: `${activePalette.primary}66`,
+                    }
+                  : undefined
+              }
+            >
+              <Link2
+                className="w-3.5 h-3.5"
+                style={{ color: isLinkMode ? '#020617' : activePalette.primary }}
+              />
+              <span>Link</span>
+              {customLinkCount > 0 && (
+                <span
+                  className={`font-mono text-[10.5px] tabular-nums ${
+                    isLinkMode
+                      ? 'text-slate-900/80'
+                      : darkMode
+                      ? 'text-slate-400'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  · {customLinkCount}
+                </span>
+              )}
+            </button>
+
             <div className="relative" onPointerDown={(e) => e.stopPropagation()}>
               <button
                 type="button"
@@ -465,50 +1053,383 @@ export const BoardCard: React.FC<BoardCardProps> = React.memo(
           </div>
         </div>
 
-        {/* Kanban Board Columns Canvas (Workspace Studio horizontal drag-reorder physics) */}
-        <Reorder.Group
-          as="div"
-          axis="x"
-          values={columns}
-          onReorder={handleReorderColumns}
-          layoutScroll
-          data-card-scroll-area="true"
-          className="flex-1 min-h-0 flex items-stretch gap-3 overflow-x-auto overflow-y-hidden pt-1.5 pb-1 pr-0.5 custom-scrollbar [scroll-behavior:auto]"
+        {/* Link Mode Live Guidance Bar */}
+        <AnimatePresence initial={false}>
+          {isLinkMode && (
+            <motion.div
+              initial={{ opacity: 0, y: -6, height: 0 }}
+              animate={{ opacity: 1, y: 0, height: 'auto' }}
+              exit={{ opacity: 0, y: -6, height: 0 }}
+              transition={itemSpring}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="shrink-0 overflow-hidden"
+            >
+              <div
+                className={`px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                  darkMode
+                    ? 'bg-slate-900/75 border-white/15 text-slate-200'
+                    : 'bg-white/85 border-slate-200 text-slate-700 shadow-sm'
+                }`}
+                style={{
+                  borderColor: linkSource ? `${linkSource.color}88` : `${activePalette.primary}45`,
+                  boxShadow: lowEndMode
+                    ? undefined
+                    : `0 0 20px -6px ${linkSource ? linkSource.color : activePalette.primary}40`,
+                }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: linkSource ? linkSource.color : activePalette.primary,
+                      boxShadow: lowEndMode
+                        ? undefined
+                        : `0 0 10px ${linkSource ? linkSource.color : activePalette.primary}`,
+                    }}
+                  />
+                  {linkSource ? (
+                    <span className="truncate">
+                      Pick a destination column for{' '}
+                      <strong className={darkMode ? 'text-white' : 'text-slate-900'}>
+                        {linkSource.label}
+                      </strong>
+                    </span>
+                  ) : (
+                    <span className="truncate">
+                      Click or drag a{' '}
+                      <strong className={darkMode ? 'text-white' : 'text-slate-900'}>
+                        column
+                      </strong>{' '}
+                      or{' '}
+                      <strong className={darkMode ? 'text-white' : 'text-slate-900'}>
+                        task card
+                      </strong>{' '}
+                      to route where ticked tasks go
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {linkSource && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLinkSource(null);
+                        setLinkPointerPos(null);
+                        setHoveredTargetColId(null);
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition ${
+                        darkMode
+                          ? 'text-slate-300 hover:bg-white/10'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      Cancel pick
+                    </button>
+                  )}
+                  {customLinkCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearAllLinks}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition ${
+                        darkMode
+                          ? 'text-rose-300 hover:bg-rose-500/15'
+                          : 'text-rose-600 hover:bg-rose-50'
+                      }`}
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Reset links</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsLinkMode(false)}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-950 cursor-pointer hover:opacity-90 transition"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    }}
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Kanban Board Columns Canvas + Linking Arrows Overlay */}
+        <div
+          ref={boardCanvasWrapRef}
+          className={`relative flex-1 min-h-0 flex flex-col ${
+            isDraggingLink ? 'select-none cursor-crosshair' : ''
+          }`}
         >
-          {columns.map((col, colIndex) => (
-            <BoardCategoryColumn
-              key={col.id}
-              col={col}
-              colIndex={colIndex}
-              columns={columns}
-              colItems={itemsByColumn.get(col.id) || []}
-              draggedItemId={draggedItemId}
-              setDraggedItemId={setDraggedItemId}
-              dragOverColId={dragOverColId}
-              setDragOverColId={setDragOverColId}
-              draggedColId={draggedColId}
-              setDraggedColId={setDraggedColId}
-              colorMenuColId={colorMenuColId}
-              setColorMenuColId={setColorMenuColId}
-              quickAddColumnId={quickAddColumnId}
-              setQuickAddColumnId={setQuickAddColumnId}
-              quickAddTitle={quickAddTitle}
-              setQuickAddTitle={setQuickAddTitle}
-              quickAddInputRef={quickAddInputRef}
-              darkMode={darkMode}
-              lowEndMode={lowEndMode}
-              itemSpring={itemSpring}
-              onDropItem={handleMoveTaskToColumn}
-              onEditCategory={openEditCategory}
-              onDeleteCategory={handleDeleteColumn}
-              onColumnColorQuickChange={handleColumnColorQuickChange}
-              onQuickAddSubmit={handleQuickAddSubmit}
-              onProgressTask={handleProgressTask}
-              onEditTaskModal={openEditTaskModal}
-              onDeleteItem={handleDeleteItem}
-            />
-          ))}
-        </Reorder.Group>
+          <Reorder.Group
+            as="div"
+            axis="x"
+            values={columns}
+            onReorder={handleReorderColumns}
+            layoutScroll
+            data-card-scroll-area="true"
+            className={`flex-1 min-h-0 flex items-stretch gap-3 overflow-x-auto overflow-y-hidden pb-1 pr-0.5 custom-scrollbar [scroll-behavior:auto] transition-[padding] duration-200 ${
+              isLinkMode ? 'pt-9' : 'pt-1.5'
+            }`}
+          >
+            {columns.map((col, colIndex) => (
+              <BoardCategoryColumn
+                key={col.id}
+                col={col}
+                colIndex={colIndex}
+                columns={columns}
+                colByIdMap={colByIdMap}
+                colItems={itemsByColumn.get(col.id) || []}
+                draggedItemId={draggedItemId}
+                setDraggedItemId={setDraggedItemId}
+                dragOverColId={dragOverColId}
+                setDragOverColId={setDragOverColId}
+                draggedColId={draggedColId}
+                setDraggedColId={setDraggedColId}
+                colorMenuColId={colorMenuColId}
+                setColorMenuColId={setColorMenuColId}
+                quickAddColumnId={quickAddColumnId}
+                setQuickAddColumnId={setQuickAddColumnId}
+                quickAddTitle={quickAddTitle}
+                setQuickAddTitle={setQuickAddTitle}
+                quickAddInputRef={quickAddInputRef}
+                darkMode={darkMode}
+                lowEndMode={lowEndMode}
+                itemSpring={itemSpring}
+                activePalette={activePalette}
+                isLinkMode={isLinkMode}
+                linkSource={linkSource}
+                hoveredTargetColId={hoveredTargetColId}
+                justLinkedColId={justLinkedColId}
+                registerPortEl={registerPortEl}
+                onBeginLinkSelection={beginLinkSelection}
+                onSelectLinkTarget={(targetColId) => {
+                  if (linkSource && linkSource.sourceColId !== targetColId) {
+                    handleSetCompletionLink(linkSource, targetColId);
+                    setLinkSource(null);
+                    setLinkPointerPos(null);
+                    setHoveredTargetColId(null);
+                  }
+                }}
+                onHoverLinkTarget={(colId) => {
+                  if (isLinkMode && linkSource && linkSource.sourceColId !== colId) {
+                    setHoveredTargetColId(colId);
+                  }
+                }}
+                onClearHoverLinkTarget={(colId) => {
+                  setHoveredTargetColId((prev) => (prev === colId ? null : prev));
+                }}
+                onRemoveLink={handleRemoveLink}
+                onDropItem={handleMoveTaskToColumn}
+                onEditCategory={openEditCategory}
+                onDeleteCategory={handleDeleteColumn}
+                onColumnColorQuickChange={handleColumnColorQuickChange}
+                onQuickAddSubmit={handleQuickAddSubmit}
+                onProgressTask={handleProgressTask}
+                onEditTaskModal={openEditTaskModal}
+                onDeleteItem={handleDeleteItem}
+              />
+            ))}
+          </Reorder.Group>
+
+          {/* Interactive SVG Linking Arrows Layer */}
+          {isLinkMode && canvasSize.w > 0 && canvasSize.h > 0 && (
+            <svg
+              width={canvasSize.w}
+              height={canvasSize.h}
+              viewBox={`0 0 ${canvasSize.w} ${canvasSize.h}`}
+              className="absolute inset-0 pointer-events-none z-30 overflow-visible"
+              aria-hidden="true"
+            >
+              <defs>
+                {renderedArrows.map((arr) => (
+                  <linearGradient
+                    key={`grad-${arr.id}`}
+                    id={`board-link-grad-${arr.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`}
+                    gradientUnits="userSpaceOnUse"
+                    x1={arr.fromX}
+                    y1={arr.fromY}
+                    x2={arr.toX}
+                    y2={arr.toY}
+                  >
+                    <stop offset="0%" stopColor={arr.colorStart} />
+                    <stop offset="100%" stopColor={arr.colorEnd} />
+                  </linearGradient>
+                ))}
+                {livePreviewArrow && (
+                  <linearGradient
+                    id="board-link-grad-live"
+                    gradientUnits="userSpaceOnUse"
+                    x1={livePreviewArrow.fromX}
+                    y1={livePreviewArrow.fromY}
+                    x2={livePreviewArrow.toX}
+                    y2={livePreviewArrow.toY}
+                  >
+                    <stop offset="0%" stopColor={livePreviewArrow.colorStart} />
+                    <stop offset="100%" stopColor={livePreviewArrow.colorEnd} />
+                  </linearGradient>
+                )}
+              </defs>
+
+              {renderedArrows.map((arr) => {
+                const isDefault = arr.kind === 'default';
+                const isHovered = hoveredArrowId === arr.id;
+                const gradId = `board-link-grad-${arr.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
+                if (isDefault) {
+                  return (
+                    <g key={arr.id} opacity={linkSource ? 0.25 : 0.45}>
+                      <path
+                        d={arr.d}
+                        fill="none"
+                        stroke={arr.colorEnd}
+                        strokeWidth={1.5}
+                        strokeDasharray="4 4"
+                        strokeLinecap="round"
+                      />
+                      <g transform={`translate(${arr.toX}, ${arr.toY}) rotate(${arr.angleDeg})`}>
+                        <polygon points="-7,-4 1,0 -7,4" fill={arr.colorEnd} opacity={0.8} />
+                      </g>
+                    </g>
+                  );
+                }
+
+                return (
+                  <g
+                    key={arr.id}
+                    className="pointer-events-auto cursor-pointer"
+                    onMouseEnter={() => setHoveredArrowId(arr.id)}
+                    onMouseLeave={() => setHoveredArrowId((prev) => (prev === arr.id ? null : prev))}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRemoveLink(arr.kind as 'column' | 'item', arr.sourceId);
+                    }}
+                  >
+                    <title>{`${arr.label} — Click to unlink`}</title>
+
+                    {/* Wide invisible hit target for easy hover & click */}
+                    <path d={arr.d} fill="none" stroke="transparent" strokeWidth={16} />
+
+                    {/* Outer ambient glow beam */}
+                    {!lowEndMode && (
+                      <motion.path
+                        d={arr.d}
+                        fill="none"
+                        stroke={`url(#${gradId})`}
+                        strokeWidth={isHovered ? 8 : 5.5}
+                        strokeLinecap="round"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: isHovered ? 0.42 : 0.22 }}
+                        transition={{ duration: 0.2 }}
+                        style={{ filter: 'blur(4px)' }}
+                      />
+                    )}
+
+                    {/* Foreground curved Bezier connector */}
+                    <motion.path
+                      d={arr.d}
+                      fill="none"
+                      stroke={`url(#${gradId})`}
+                      strokeWidth={isHovered ? 3 : 2.25}
+                      strokeLinecap="round"
+                      initial={lowEndMode ? { opacity: 1 } : { pathLength: 0, opacity: 0 }}
+                      animate={{ pathLength: 1, opacity: 1 }}
+                      transition={
+                        lowEndMode
+                          ? { duration: 0.14 }
+                          : { duration: 0.36, ease: [0.16, 1, 0.3, 1] }
+                      }
+                    />
+
+                    {/* Subtle directional flow pulse */}
+                    {!lowEndMode && (
+                      <path
+                        d={arr.d}
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth={1.25}
+                        strokeLinecap="round"
+                        strokeDasharray="6 18"
+                        opacity={isHovered ? 0.78 : 0.42}
+                      >
+                        <animate
+                          attributeName="stroke-dashoffset"
+                          from="24"
+                          to="0"
+                          dur="1.4s"
+                          repeatCount="indefinite"
+                        />
+                      </path>
+                    )}
+
+                    {/* Crisp arrowhead */}
+                    <g transform={`translate(${arr.toX}, ${arr.toY}) rotate(${arr.angleDeg})`}>
+                      <polygon
+                        points="-9,-4.5 1.5,0 -9,4.5"
+                        fill={arr.colorEnd}
+                      />
+                    </g>
+
+                    {/* Midpoint quick-unlink pill/node */}
+                    <g
+                      transform={`translate(${arr.midX}, ${arr.midY})`}
+                      opacity={isHovered ? 1 : 0.84}
+                    >
+                      <circle
+                        r={isHovered ? 10 : 8.5}
+                        fill={darkMode ? '#0f172a' : '#ffffff'}
+                        stroke={isHovered ? '#fb7185' : arr.colorEnd}
+                        strokeWidth={1.5}
+                      />
+                      <path
+                        d="M -2.7 -2.7 L 2.7 2.7 M 2.7 -2.7 L -2.7 2.7"
+                        stroke={isHovered ? '#fb7185' : darkMode ? '#e2e8f0' : '#334155'}
+                        strokeWidth={1.5}
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  </g>
+                );
+              })}
+
+              {/* Live rubber-band arrow following cursor while selecting or dragging */}
+              {livePreviewArrow && (
+                <g className="pointer-events-none">
+                  {!lowEndMode && (
+                    <path
+                      d={livePreviewArrow.d}
+                      fill="none"
+                      stroke="url(#board-link-grad-live)"
+                      strokeWidth={livePreviewArrow.snapped ? 8 : 5}
+                      strokeLinecap="round"
+                      opacity={livePreviewArrow.snapped ? 0.45 : 0.25}
+                      style={{ filter: 'blur(4px)' }}
+                    />
+                  )}
+                  <path
+                    d={livePreviewArrow.d}
+                    fill="none"
+                    stroke="url(#board-link-grad-live)"
+                    strokeWidth={livePreviewArrow.snapped ? 2.75 : 2.25}
+                    strokeDasharray={livePreviewArrow.snapped ? undefined : '6 5'}
+                    strokeLinecap="round"
+                  />
+                  <g
+                    transform={`translate(${livePreviewArrow.toX}, ${livePreviewArrow.toY}) rotate(${livePreviewArrow.angleDeg})`}
+                  >
+                    <polygon
+                      points="-9,-4.5 1.5,0 -9,4.5"
+                      fill={livePreviewArrow.colorEnd}
+                    />
+                  </g>
+                </g>
+              )}
+            </svg>
+          )}
+        </div>
 
         {/* Add / Edit Category Modal */}
         <DashboardModal
@@ -713,6 +1634,70 @@ export const BoardCard: React.FC<BoardCardProps> = React.memo(
                 </div>
               </div>
 
+              {columns.length > 1 && (
+                <div>
+                  <label
+                    className={`block text-xs font-medium mb-1.5 ${
+                      darkMode ? 'text-slate-300' : 'text-slate-700'
+                    }`}
+                  >
+                    On Tick Complete → Route To
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setTaskModalTargetColId('')}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-medium border cursor-pointer transition ${
+                        !taskModalTargetColId
+                          ? darkMode
+                            ? 'bg-white/12 border-white/30 text-white'
+                            : 'bg-slate-900/5 border-slate-400 text-slate-950'
+                          : darkMode
+                          ? 'border-white/10 text-slate-400 hover:text-slate-200'
+                          : 'border-slate-200 text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Follow Column Route
+                    </button>
+                    {columns
+                      .filter((c) => c.id !== (taskModalColumnId || editingTaskItem.columnId))
+                      .map((c) => {
+                        const active = taskModalTargetColId === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => setTaskModalTargetColId(c.id)}
+                            className={`px-2.5 py-1.5 rounded-xl text-xs font-medium border inline-flex items-center gap-1.5 cursor-pointer transition ${
+                              active
+                                ? darkMode
+                                  ? 'bg-white/12 text-white'
+                                  : 'bg-slate-900/5 text-slate-950'
+                                : darkMode
+                                ? 'border-white/10 text-slate-400 hover:text-slate-200'
+                                : 'border-slate-200 text-slate-600 hover:text-slate-900'
+                            }`}
+                            style={
+                              active
+                                ? {
+                                    borderColor: c.color,
+                                    boxShadow: lowEndMode ? undefined : `0 0 12px ${c.color}40`,
+                                  }
+                                : undefined
+                            }
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full"
+                              style={{ backgroundColor: c.color }}
+                            />
+                            <span>{c.title}</span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label
                   className={`block text-xs font-medium mb-1.5 ${
@@ -910,6 +1895,7 @@ interface BoardCategoryColumnProps {
   col: BoardColumn;
   colIndex: number;
   columns: BoardColumn[];
+  colByIdMap: Map<string, BoardColumn>;
   colItems: BoardTaskItem[];
   draggedItemId: string | null;
   setDraggedItemId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -929,6 +1915,33 @@ interface BoardCategoryColumnProps {
   itemSpring:
     | { duration: number; ease: readonly [number, number, number, number] }
     | { type: 'spring'; stiffness: number; damping: number; mass: number };
+  activePalette: ColorPalette;
+  isLinkMode: boolean;
+  linkSource: {
+    kind: 'column' | 'item';
+    id: string;
+    sourceColId: string;
+    label: string;
+    color: string;
+  } | null;
+  hoveredTargetColId: string | null;
+  justLinkedColId: string | null;
+  registerPortEl: (key: string, el: HTMLElement | null) => void;
+  onBeginLinkSelection: (
+    source: {
+      kind: 'column' | 'item';
+      id: string;
+      sourceColId: string;
+      label: string;
+      color: string;
+    },
+    clientX: number,
+    clientY: number
+  ) => void;
+  onSelectLinkTarget: (targetColId: string) => void;
+  onHoverLinkTarget: (colId: string) => void;
+  onClearHoverLinkTarget: (colId: string) => void;
+  onRemoveLink: (kind: 'column' | 'item', sourceId: string) => void;
   onDropItem: (itemId: string, colId: string) => void;
   onEditCategory: (col: BoardColumn) => void;
   onDeleteCategory: (colId: string) => void;
@@ -943,6 +1956,7 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
   col,
   colIndex,
   columns,
+  colByIdMap,
   colItems,
   draggedItemId,
   setDraggedItemId,
@@ -960,6 +1974,17 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
   darkMode,
   lowEndMode,
   itemSpring,
+  activePalette,
+  isLinkMode,
+  linkSource,
+  hoveredTargetColId,
+  justLinkedColId,
+  registerPortEl,
+  onBeginLinkSelection,
+  onSelectLinkTarget,
+  onHoverLinkTarget,
+  onClearHoverLinkTarget,
+  onRemoveLink,
   onDropItem,
   onEditCategory,
   onDeleteCategory,
@@ -971,12 +1996,20 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
 }) => {
   const dragControls = useDragControls();
   const isFinalColumn = colIndex === columns.length - 1;
-  const nextColumn = !isFinalColumn ? columns[colIndex + 1] : null;
+  const colLinkedTarget = col.nextColumnId ? colByIdMap.get(col.nextColumnId) || null : null;
+  const nextColumn = colLinkedTarget || (!isFinalColumn ? columns[colIndex + 1] : null);
   const isDragTarget = dragOverColId === col.id && draggedItemId !== null;
   const isDraggingColumn = draggedColId === col.id;
+  const isLinkSourceCol = isLinkMode && linkSource?.kind === 'column' && linkSource.id === col.id;
+  const isValidLinkTarget = Boolean(
+    isLinkMode && linkSource && linkSource.sourceColId !== col.id
+  );
+  const isHoveredLinkTarget = isValidLinkTarget && hoveredTargetColId === col.id;
+  const isJustLinked = justLinkedColId === col.id;
 
   return (
     <Reorder.Item
+      ref={(node: HTMLDivElement | null) => registerPortEl(`col-box:${col.id}`, node)}
       as="div"
       key={col.id}
       value={col}
@@ -1013,9 +2046,24 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
         zIndex: 60,
         transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
       }}
-      onDragStart={() => setDraggedColId(col.id)}
+      onPointerEnter={() => {
+        if (isValidLinkTarget) onHoverLinkTarget(col.id);
+      }}
+      onPointerLeave={() => {
+        if (isValidLinkTarget) onClearHoverLinkTarget(col.id);
+      }}
+      onClick={(e: React.MouseEvent<HTMLDivElement>) => {
+        if (isValidLinkTarget) {
+          e.stopPropagation();
+          onSelectLinkTarget(col.id);
+        }
+      }}
+      onDragStart={() => {
+        if (!isLinkMode) setDraggedColId(col.id);
+      }}
       onDragEnd={() => setDraggedColId(null)}
       onDragOver={(e: React.DragEvent<HTMLDivElement>) => {
+        if (isLinkMode) return;
         e.preventDefault();
         if (dragOverColId !== col.id) setDragOverColId(col.id);
       }}
@@ -1025,6 +2073,7 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
         }
       }}
       onDrop={(e: React.DragEvent<HTMLDivElement>) => {
+        if (isLinkMode) return;
         e.preventDefault();
         const droppedId = e.dataTransfer.getData('text/plain') || draggedItemId;
         if (droppedId) {
@@ -1035,7 +2084,13 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
       }}
       style={{
         willChange: 'transform',
-        borderColor: isDraggingColumn
+        borderColor: isLinkSourceCol
+          ? activePalette.primary
+          : isHoveredLinkTarget || isJustLinked
+          ? col.color
+          : isValidLinkTarget
+          ? `${col.color}88`
+          : isDraggingColumn
           ? `${col.color}bb`
           : isDragTarget
           ? `${col.color}99`
@@ -1043,7 +2098,11 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
         background: darkMode
           ? `linear-gradient(180deg, ${col.color}18 0%, rgba(15, 23, 42, 0.42) 48%, rgba(15, 23, 42, 0.52) 100%)`
           : `linear-gradient(180deg, ${col.color}16 0%, rgba(255, 255, 255, 0.72) 48%, rgba(248, 250, 252, 0.85) 100%)`,
-        boxShadow: isDraggingColumn
+        boxShadow: isLinkSourceCol
+          ? `0 0 28px -4px ${col.color}70, inset 0 0 0 1px ${activePalette.primary}`
+          : isHoveredLinkTarget || isJustLinked
+          ? `0 0 32px -4px ${col.color}75, inset 0 0 0 1.5px ${col.color}`
+          : isDraggingColumn
           ? `0 18px 40px -10px ${col.color}55, inset 0 1px 0 ${col.color}48`
           : isDragTarget
           ? `0 0 28px -4px ${col.color}55, inset 0 1px 0 ${col.color}40`
@@ -1053,10 +2112,11 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
       }}
       className={`relative flex flex-col min-w-[238px] flex-1 basis-[240px] max-h-full rounded-2xl border transition-[border-color,box-shadow,background] duration-200 overflow-hidden select-none ${
         isDraggingColumn ? 'z-50' : ''
-      }`}
+      } ${isValidLinkTarget ? 'cursor-crosshair' : ''}`}
     >
-      {/* Glowing Top Color Bar */}
+      {/* Glowing Top Color Bar & Column Arrow Entry Anchor */}
       <div
+        ref={(node) => registerPortEl(`col-in:${col.id}`, node)}
         className="h-1 w-full shrink-0"
         style={{
           backgroundColor: col.color,
@@ -1064,17 +2124,42 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
         }}
       />
 
-      {/* Column Header (Drag Handle Strip for Workspace Studio Column Reordering) */}
+      {/* Column Header (Drag Handle Strip or Link Target Trigger in Link Mode) */}
       <div
         onPointerDown={(e) => {
+          if (isLinkMode) {
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('button, input, textarea, a')) return;
+            e.stopPropagation();
+            if (isValidLinkTarget) {
+              onSelectLinkTarget(col.id);
+            } else if (!linkSource) {
+              onBeginLinkSelection(
+                { kind: 'column', id: col.id, sourceColId: col.id, label: col.title, color: col.color },
+                e.clientX,
+                e.clientY
+              );
+            }
+            return;
+          }
           const target = e.target as HTMLElement | null;
           if (target?.closest('button, input, textarea, a')) return;
           e.stopPropagation();
           dragControls.start(e);
         }}
-        title={columns.length > 1 ? 'Drag category to reorder' : undefined}
+        title={
+          isLinkMode
+            ? isValidLinkTarget
+              ? `Click to route ticked tasks to ${col.title}`
+              : `Click or drag to link ${col.title} to a destination column`
+            : columns.length > 1
+            ? 'Drag category to reorder'
+            : undefined
+        }
         className={`group/colhdr px-3 pt-2.5 pb-2 flex items-center justify-between gap-1.5 shrink-0 ${
-          columns.length > 1
+          isLinkMode
+            ? 'cursor-pointer'
+            : columns.length > 1
             ? isDraggingColumn
               ? 'cursor-grabbing'
               : 'cursor-grab active:cursor-grabbing'
@@ -1082,7 +2167,7 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
         }`}
       >
         <div className="flex items-center gap-1.5 min-w-0">
-          {columns.length > 1 && (
+          {!isLinkMode && columns.length > 1 && (
             <button
               type="button"
               onPointerDown={(e) => {
@@ -1136,40 +2221,101 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
           </span>
         </div>
 
-        {/* Quick Column Controls (Add Card + Direct Category Delete) */}
+        {/* Quick Column Controls (Link Port in Link Mode, or Add Card + Delete Category) */}
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setQuickAddColumnId(col.id);
-              setQuickAddTitle('');
-            }}
-            title={`Add card to ${col.title}`}
-            className={`p-1 rounded-lg transition cursor-pointer ${
-              darkMode
-                ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                : 'text-slate-500 hover:text-slate-900 hover:bg-slate-900/5'
-            }`}
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </button>
-          {columns.length > 1 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDeleteCategory(col.id);
-              }}
-              title={`Delete ${col.title} category`}
-              aria-label={`Delete ${col.title} category`}
-              className={`p-1 rounded-lg transition cursor-pointer ${
-                darkMode
-                  ? 'text-slate-500 hover:text-rose-400 hover:bg-rose-500/12'
-                  : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
-              }`}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+          {isLinkMode ? (
+            <>
+              {colLinkedTarget && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemoveLink('column', col.id);
+                  }}
+                  title={`Unlink ${col.title} → ${colLinkedTarget.title}`}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg text-[10px] font-medium transition cursor-pointer ${
+                    darkMode
+                      ? 'text-slate-300 hover:text-rose-300 hover:bg-rose-500/15'
+                      : 'text-slate-600 hover:text-rose-600 hover:bg-rose-50'
+                  }`}
+                >
+                  <span>→ {colLinkedTarget.title}</span>
+                  <Unlink className="w-2.5 h-2.5" />
+                </button>
+              )}
+              <button
+                ref={(node) => registerPortEl(`col-out:${col.id}`, node)}
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (isValidLinkTarget) {
+                    onSelectLinkTarget(col.id);
+                  } else {
+                    onBeginLinkSelection(
+                      { kind: 'column', id: col.id, sourceColId: col.id, label: col.title, color: col.color },
+                      e.clientX,
+                      e.clientY
+                    );
+                  }
+                }}
+                title={
+                  isValidLinkTarget
+                    ? `Route to ${col.title}`
+                    : `Click or drag to link ${col.title}`
+                }
+                style={{
+                  borderColor: isLinkSourceCol ? activePalette.primary : col.color,
+                  backgroundColor: isLinkSourceCol
+                    ? activePalette.primary
+                    : isHoveredLinkTarget
+                    ? col.color
+                    : `${col.color}22`,
+                  color: isLinkSourceCol || isHoveredLinkTarget ? '#020617' : col.color,
+                  boxShadow: lowEndMode
+                    ? undefined
+                    : `0 0 12px ${isLinkSourceCol ? activePalette.primary : col.color}70`,
+                }}
+                className="w-6 h-6 rounded-full border flex items-center justify-center transition-transform hover:scale-110 active:scale-95 cursor-pointer"
+              >
+                <Link2 className="w-3 h-3" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickAddColumnId(col.id);
+                  setQuickAddTitle('');
+                }}
+                title={`Add card to ${col.title}`}
+                className={`p-1 rounded-lg transition cursor-pointer ${
+                  darkMode
+                    ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-900/5'
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              {columns.length > 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteCategory(col.id);
+                  }}
+                  title={`Delete ${col.title} category`}
+                  aria-label={`Delete ${col.title} category`}
+                  className={`p-1 rounded-lg transition cursor-pointer ${
+                    darkMode
+                      ? 'text-slate-500 hover:text-rose-400 hover:bg-rose-500/12'
+                      : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
+                  }`}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -1224,6 +2370,11 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
             const barColor = item.color || col.color;
             const checklistTotal = item.checklist?.length || 0;
             const checklistDone = item.checklist?.filter((ch) => ch.done).length || 0;
+            const resolvedCompletion = resolveBoardCompletionTarget(item, columns);
+            const itemTargetCol = resolvedCompletion.targetColumn;
+            const isItemCustomLinked = resolvedCompletion.source === 'task-link';
+            const isLinkSourceItem =
+              isLinkMode && linkSource?.kind === 'item' && linkSource.id === item.id;
 
             return (
               <motion.div
@@ -1233,8 +2384,9 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.14 } }}
                 transition={itemSpring}
-                draggable
+                draggable={!isLinkMode}
                 onDragStart={(e) => {
+                  if (isLinkMode) return;
                   const dt = (e as unknown as React.DragEvent<HTMLDivElement>).dataTransfer;
                   if (dt) {
                     dt.setData('text/plain', item.id);
@@ -1246,18 +2398,49 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
                   setDraggedItemId(null);
                   setDragOverColId(null);
                 }}
+                onPointerDown={(e) => {
+                  if (!isLinkMode) return;
+                  const target = e.target as HTMLElement | null;
+                  if (target?.closest('button, input, textarea, a')) return;
+                  if (isValidLinkTarget) {
+                    e.stopPropagation();
+                    onSelectLinkTarget(col.id);
+                    return;
+                  }
+                  e.stopPropagation();
+                  onBeginLinkSelection(
+                    {
+                      kind: 'item',
+                      id: item.id,
+                      sourceColId: col.id,
+                      label: item.title,
+                      color: barColor,
+                    },
+                    e.clientX,
+                    e.clientY
+                  );
+                }}
                 style={{
-                  borderColor:
-                    draggedItemId === item.id
-                      ? `${barColor}88`
-                      : darkMode
-                      ? `${barColor}2a`
-                      : `${barColor}30`,
-                  boxShadow: lowEndMode ? undefined : `0 4px 14px -8px ${barColor}45`,
+                  borderColor: isLinkSourceItem
+                    ? activePalette.primary
+                    : draggedItemId === item.id
+                    ? `${barColor}88`
+                    : isItemCustomLinked
+                    ? `${itemTargetCol?.color || barColor}66`
+                    : darkMode
+                    ? `${barColor}2a`
+                    : `${barColor}30`,
+                  boxShadow: isLinkSourceItem
+                    ? `0 0 20px -2px ${activePalette.primary}65, inset 0 0 0 1px ${activePalette.primary}`
+                    : lowEndMode
+                    ? undefined
+                    : `0 4px 14px -8px ${barColor}45`,
                 }}
                 className={`group/item relative rounded-xl border p-2.5 transition-[border-color,background-color,box-shadow] duration-200 select-text ${
                   darkMode ? 'bg-slate-900/75 hover:bg-slate-900/95' : 'bg-white/90 hover:bg-white'
-                } ${draggedItemId === item.id ? 'opacity-65 scale-[0.98]' : ''}`}
+                } ${draggedItemId === item.id ? 'opacity-65 scale-[0.98]' : ''} ${
+                  isLinkMode ? (isValidLinkTarget ? 'cursor-crosshair' : 'cursor-pointer') : ''
+                }`}
               >
                 {/* Subtle Trello Color Bar + Row Controls */}
                 <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -1268,58 +2451,124 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
                       boxShadow: lowEndMode ? undefined : `0 0 8px ${barColor}80`,
                     }}
                   />
-                  <div className="flex items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover/item:opacity-100 transition-opacity">
-                    {colIndex > 0 && (
+                  {isLinkMode ? (
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isItemCustomLinked && itemTargetCol && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveLink('item', item.id);
+                          }}
+                          title={`Remove custom link → ${itemTargetCol.title}`}
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold transition cursor-pointer ${
+                            darkMode
+                              ? 'text-slate-300 hover:text-rose-300 hover:bg-rose-500/15'
+                              : 'text-slate-600 hover:text-rose-600 hover:bg-rose-50'
+                          }`}
+                          style={{ color: itemTargetCol.color }}
+                        >
+                          <span>→ {itemTargetCol.title}</span>
+                          <Unlink className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                      <button
+                        ref={(node) => registerPortEl(`item-out:${item.id}`, node)}
+                        type="button"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          if (isValidLinkTarget) {
+                            onSelectLinkTarget(col.id);
+                          } else {
+                            onBeginLinkSelection(
+                              {
+                                kind: 'item',
+                                id: item.id,
+                                sourceColId: col.id,
+                                label: item.title,
+                                color: barColor,
+                              },
+                              e.clientX,
+                              e.clientY
+                            );
+                          }
+                        }}
+                        title={`Click or drag to choose where "${item.title}" goes when ticked`}
+                        style={{
+                          borderColor: isLinkSourceItem ? activePalette.primary : barColor,
+                          backgroundColor: isLinkSourceItem
+                            ? activePalette.primary
+                            : `${barColor}22`,
+                          color: isLinkSourceItem ? '#020617' : barColor,
+                          boxShadow: lowEndMode
+                            ? undefined
+                            : `0 0 10px ${isLinkSourceItem ? activePalette.primary : barColor}65`,
+                        }}
+                        className="w-5 h-5 rounded-full border flex items-center justify-center transition-transform hover:scale-110 active:scale-95 cursor-pointer"
+                      >
+                        <Link2 className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover/item:opacity-100 transition-opacity">
+                      {colIndex > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onProgressTask(item, -1)}
+                          title={`Move back to ${columns[colIndex - 1].title}`}
+                          className={`p-1 rounded-md transition cursor-pointer ${
+                            darkMode
+                              ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                              : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                          }`}
+                        >
+                          <ChevronLeft className="w-3 h-3" />
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onProgressTask(item, -1)}
-                        title={`Move back to ${columns[colIndex - 1].title}`}
+                        onClick={() => onEditTaskModal(item)}
+                        title="Edit task & checklist"
                         className={`p-1 rounded-md transition cursor-pointer ${
                           darkMode
                             ? 'text-slate-400 hover:text-white hover:bg-white/10'
                             : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
                         }`}
                       >
-                        <ChevronLeft className="w-3 h-3" />
+                        <Pencil className="w-3 h-3" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onEditTaskModal(item)}
-                      title="Edit task & checklist"
-                      className={`p-1 rounded-md transition cursor-pointer ${
-                        darkMode
-                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
-                    >
-                      <Pencil className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteItem(item.id)}
-                      title="Delete card"
-                      className={`p-1 rounded-md transition cursor-pointer ${
-                        darkMode
-                          ? 'text-slate-500 hover:text-rose-400 hover:bg-rose-500/10'
-                          : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
-                      }`}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteItem(item.id)}
+                        title="Delete card"
+                        className={`p-1 rounded-md transition cursor-pointer ${
+                          darkMode
+                            ? 'text-slate-500 hover:text-rose-400 hover:bg-rose-500/10'
+                            : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
+                        }`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Task Content + Primary "Done / Advance" Progression Button */}
                 <div className="flex items-start gap-2.5">
                   <button
                     type="button"
-                    onClick={() => onProgressTask(item, 1)}
+                    onClick={(e) => {
+                      if (isLinkMode) {
+                        e.stopPropagation();
+                        return;
+                      }
+                      onProgressTask(item, 1);
+                    }}
                     title={
-                      nextColumn
-                        ? `Mark done → move to ${nextColumn.title}`
-                        : columns.length > 1
-                        ? `Completed · Click to move back to ${columns[colIndex - 1].title}`
+                      itemTargetCol
+                        ? isFinalColumn && resolvedCompletion.source === 'sequence'
+                          ? `Completed · Click to move back to ${itemTargetCol.title}`
+                          : `Mark done → move to ${itemTargetCol.title}`
                         : 'Completed'
                     }
                     style={
@@ -1330,7 +2579,7 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
                             boxShadow: lowEndMode ? undefined : `0 0 12px ${col.color}70`,
                           }
                         : {
-                            borderColor: nextColumn ? `${nextColumn.color}aa` : `${col.color}aa`,
+                            borderColor: itemTargetCol ? `${itemTargetCol.color}aa` : `${col.color}aa`,
                           }
                     }
                     className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-all duration-150 cursor-pointer group/done active:scale-90 ${
@@ -1346,14 +2595,16 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
                     ) : (
                       <Check
                         className="w-2.5 h-2.5 opacity-35 group-hover/done:opacity-100 transition-opacity stroke-[2.75]"
-                        style={{ color: nextColumn ? nextColumn.color : col.color }}
+                        style={{ color: itemTargetCol ? itemTargetCol.color : col.color }}
                       />
                     )}
                   </button>
 
                   <div
-                    onClick={() => onEditTaskModal(item)}
-                    className="flex-1 min-w-0 cursor-pointer"
+                    onClick={() => {
+                      if (!isLinkMode) onEditTaskModal(item);
+                    }}
+                    className={`flex-1 min-w-0 ${isLinkMode ? '' : 'cursor-pointer'}`}
                   >
                     <p
                       className={`text-[13px] font-medium leading-snug break-words ${
@@ -1403,18 +2654,23 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
                         )}
                       </div>
 
-                      {nextColumn && (
+                      {itemTargetCol && (resolvedCompletion.source !== 'sequence' || nextColumn) && (
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onProgressTask(item, 1);
+                            if (!isLinkMode) onProgressTask(item, 1);
                           }}
-                          className="opacity-0 group-hover/item:opacity-100 transition-opacity inline-flex items-center gap-0.5 text-[10px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-                          style={{ color: nextColumn.color }}
-                          title={`Advance to ${nextColumn.title}`}
+                          className={`${
+                            isItemCustomLinked || resolvedCompletion.source === 'column-link'
+                              ? 'opacity-90 group-hover/item:opacity-100'
+                              : 'opacity-0 group-hover/item:opacity-100'
+                          } transition-opacity inline-flex items-center gap-0.5 text-[10px] font-semibold cursor-pointer shrink-0 whitespace-nowrap`}
+                          style={{ color: itemTargetCol.color }}
+                          title={`Advance to ${itemTargetCol.title}`}
                         >
-                          <span>{nextColumn.title}</span>
+                          {isItemCustomLinked && <Link2 className="w-2.5 h-2.5" />}
+                          <span>{itemTargetCol.title}</span>
                           <ArrowRight className="w-2.5 h-2.5" />
                         </button>
                       )}

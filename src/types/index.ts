@@ -162,6 +162,7 @@ export interface BoardColumn {
   title: string;
   color: string; // hex accent color (e.g. #f43f5e, #38bdf8, #10b981)
   order: number;
+  nextColumnId?: string; // custom destination column ID when ticking tasks complete in this column
 }
 
 export interface BoardTaskItem {
@@ -173,6 +174,7 @@ export interface BoardTaskItem {
   createdAt: number;
   order: number;
   checklist?: BoardChecklistItem[];
+  targetColumnId?: string; // per-task override destination column ID when ticked complete
 }
 
 export interface BoardState {

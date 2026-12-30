@@ -1874,13 +1874,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const panel = panelRef.current;
     const pos = eclipseOrbPosRef.current;
     if (!orb || !panel || !pos) return;
+    if (lowEndMode || panel.dataset.sizeAnimating === 'true') {
+      orb.removeAttribute('data-orb-active');
+      return;
+    }
     if (
-      lowEndMode ||
-      panel.dataset.sizeAnimating === 'true' ||
       document.documentElement.hasAttribute('data-aether-scrolling') ||
       document.documentElement.hasAttribute('data-eclipse-scrolling')
     ) {
-      orb.removeAttribute('data-orb-active');
       return;
     }
     if (!eclipseOrbRectRef.current) {
@@ -2466,22 +2467,52 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const wsKeySnapshot = activeWsKey;
     let rafId: number | null = null;
     let scrollIdleTimer: number | null = null;
+    let scrollRestoreTimer: number | null = null;
     let isMarkedScrolling = false;
     let lastFlushTs = 0;
 
-    const clearActiveScrollMark = () => {
+    const clearActiveScrollMark = (skipRestore = false) => {
       if (scrollIdleTimer !== null) {
         window.clearTimeout(scrollIdleTimer);
         scrollIdleTimer = null;
       }
+      if (skipRestore) {
+        if (scrollRestoreTimer !== null) {
+          window.clearTimeout(scrollRestoreTimer);
+          scrollRestoreTimer = null;
+        }
+        chatScrollNode.removeAttribute('data-eclipse-scroll-restoring');
+        document.documentElement.removeAttribute('data-eclipse-scroll-restoring');
+      }
       if (isMarkedScrolling) {
         isMarkedScrolling = false;
+        if (!skipRestore) {
+          if (scrollRestoreTimer !== null) {
+            window.clearTimeout(scrollRestoreTimer);
+          }
+          chatScrollNode.setAttribute('data-eclipse-scroll-restoring', 'true');
+          document.documentElement.setAttribute('data-eclipse-scroll-restoring', 'true');
+          scrollRestoreTimer = window.setTimeout(() => {
+            scrollRestoreTimer = null;
+            chatScrollNode.removeAttribute('data-eclipse-scroll-restoring');
+            document.documentElement.removeAttribute('data-eclipse-scroll-restoring');
+          }, 1060);
+        }
         chatScrollNode.removeAttribute('data-eclipse-scrolling');
         document.documentElement.removeAttribute('data-eclipse-scrolling');
+        if (!skipRestore && eclipseOrbPosRef.current && eclipseOrbRafRef.current === null) {
+          eclipseOrbRafRef.current = requestAnimationFrame(flushEclipseOrb);
+        }
       }
     };
 
     const markActiveScroll = () => {
+      if (scrollRestoreTimer !== null) {
+        window.clearTimeout(scrollRestoreTimer);
+        scrollRestoreTimer = null;
+      }
+      chatScrollNode.removeAttribute('data-eclipse-scroll-restoring');
+      document.documentElement.removeAttribute('data-eclipse-scroll-restoring');
       if (!isMarkedScrolling) {
         isMarkedScrolling = true;
         chatScrollNode.setAttribute('data-eclipse-scrolling', 'true');
@@ -2490,7 +2521,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (scrollIdleTimer !== null) {
         window.clearTimeout(scrollIdleTimer);
       }
-      scrollIdleTimer = window.setTimeout(clearActiveScrollMark, 130);
+      scrollIdleTimer = window.setTimeout(() => clearActiveScrollMark(false), 220);
     };
 
     const recordScroll = (scrollTopVal: number, forcePersist: boolean, fromScrollTick = false) => {
@@ -2549,7 +2580,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
-      clearActiveScrollMark();
+      clearActiveScrollMark(true);
       chatScrollNode.removeEventListener('wheel', onWheelActivity);
       chatScrollNode.removeEventListener('pointerdown', onPointerDownClear, { capture: true });
       if (!isRestoringScrollRef.current) {
