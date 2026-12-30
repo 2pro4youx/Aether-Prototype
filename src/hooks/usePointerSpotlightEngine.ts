@@ -974,7 +974,7 @@ export function usePointerSpotlightEngine({
         scrollRestoreTimerRef.current = setTimeout(() => {
           scrollRestoreTimerRef.current = null;
           document.documentElement.removeAttribute('data-aether-scroll-restoring');
-        }, 850);
+        }, 600);
       });
     };
 
@@ -1024,7 +1024,7 @@ export function usePointerSpotlightEngine({
       if (scrollFadeTimerRef.current !== null) {
         clearTimeout(scrollFadeTimerRef.current);
       }
-      scrollFadeTimerRef.current = setTimeout(finishGlobalScrollFade, 210);
+      scrollFadeTimerRef.current = setTimeout(finishGlobalScrollFade, 150);
     };
 
     const handlePointerUp = (e: MouseEvent | PointerEvent) => {
