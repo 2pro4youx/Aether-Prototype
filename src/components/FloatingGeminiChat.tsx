@@ -2362,11 +2362,52 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     );
   };
 
+  const syncDockHeightNow = useCallback((isWide = false) => {
+    const node = dockOverlayRef.current;
+    const form = dockFormRef.current;
+    if (!node) return;
+    if (
+      panelRef.current?.dataset.sizeAnimating === 'true' &&
+      (sizeAnimTimerRef.current !== null || viewModeScrollAnchorRef.current !== null)
+    ) {
+      return;
+    }
+    let next: number;
+    if (form && form.offsetHeight > 0) {
+      const padBottomRaw =
+        typeof window !== 'undefined' ? window.getComputedStyle(node).paddingBottom : '';
+      const padBottom = Number.parseFloat(padBottomRaw) || (isWide ? 12 : 10);
+      next = Math.max(48, Math.ceil(form.offsetHeight + padBottom));
+    } else {
+      next = Math.max(64, Math.ceil(node.offsetHeight));
+    }
+    if (
+      Math.abs(dockHeightRef.current - next) > 1 ||
+      !chatContentRef.current?.style.paddingBottom
+    ) {
+      dockHeightRef.current = next;
+      if (chatContentRef.current) {
+        chatContentRef.current.style.paddingBottom = `${next + 8}px`;
+      }
+      if (chatScrollWrapperRef.current) {
+        chatScrollWrapperRef.current.style.setProperty('--gemini-dock-h', `${next}px`);
+      }
+      if (viewModeScrollAnchorRef.current) {
+        applyViewModeScrollAnchor(false);
+      } else {
+        chatLenisRef.current?.resize();
+      }
+    }
+  }, [applyViewModeScrollAnchor, chatContentRef, chatLenisRef]);
+
   // Always open Eclipse chats scrolled all the way down to the bottom (latest message)
   // unless an active view-mode anchor is currently preserving offset across a size transition.
   useLayoutEffect(() => {
     if (!isOpen || hidden || !chatScrollNode || isClockViewOpen) return;
     if (viewModeScrollAnchorRef.current) return;
+
+    // Ensure dock paddingBottom & CSS mask variable match actual prompt dock height BEFORE first scroll-to-bottom
+    syncDockHeightNow(isWideLayout);
 
     isRestoringScrollRef.current = true;
     let cancelled = false;
@@ -2415,7 +2456,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       chatScrollNode.removeEventListener('pointerdown', cancelOnUserScroll);
       isRestoringScrollRef.current = false;
     };
-  }, [isOpen, hidden, chatScrollNode, isClockViewOpen, activeWsKey, scrollToBottom, smoothScroll]);
+  }, [isOpen, hidden, chatScrollNode, isClockViewOpen, activeWsKey, scrollToBottom, smoothScroll, syncDockHeightNow, isWideLayout]);
 
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
 
@@ -2884,35 +2925,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   };
 
-  // Track live visible floating dock height directly on the DOM (paused mid-resize to avoid layout thrash)
+  // Track live visible floating dock height directly on the DOM using unscaled layout metrics
+  // (immune to Motion launch scale transforms; paused only during viewMode size transitions)
   useLayoutEffect(() => {
     if (!isOpen || hidden) return;
     const node = dockOverlayRef.current;
     const form = dockFormRef.current;
     if (!node) return;
     let dockRaf: number | null = null;
-    const updateDockHeight = () => {
-      if (panelRef.current?.dataset.sizeAnimating === 'true') return;
-      const nodeRect = node.getBoundingClientRect();
-      const formRect = form?.getBoundingClientRect();
-      const next = formRect
-        ? Math.max(48, Math.ceil(nodeRect.bottom - formRect.top))
-        : Math.max(64, Math.ceil(nodeRect.height));
-      if (Math.abs(dockHeightRef.current - next) > 1 || !chatContentRef.current?.style.paddingBottom) {
-        dockHeightRef.current = next;
-        if (chatContentRef.current) {
-          chatContentRef.current.style.paddingBottom = `${next + 8}px`;
-        }
-        if (chatScrollWrapperRef.current) {
-          chatScrollWrapperRef.current.style.setProperty('--gemini-dock-h', `${next}px`);
-        }
-        if (viewModeScrollAnchorRef.current) {
-          applyViewModeScrollAnchor(false);
-        } else {
-          chatLenisRef.current?.resize();
-        }
-      }
-    };
+    const updateDockHeight = () => syncDockHeightNow(isWideLayout);
     updateDockHeight();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
@@ -2927,7 +2948,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (dockRaf !== null) cancelAnimationFrame(dockRaf);
       ro.disconnect();
     };
-  }, [isOpen, hidden, chatScrollNode, chatContentRef, chatLenisRef, applyViewModeScrollAnchor, attachments.length, Boolean(replyingTo), hasGeminiApiKey]);
+  }, [isOpen, hidden, chatScrollNode, syncDockHeightNow, isWideLayout, attachments.length, Boolean(replyingTo), hasGeminiApiKey]);
 
   // Pin Eclipse thread width once BEFORE size animation when panel width changes (zero mid-glide text re-wrap),
   // and measure final scrollHeight/chromeHeight once so frames 1..N require 0 ResizeObserver or DOM reflow reads.
@@ -5041,8 +5062,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }}
             onAnimationStart={() => {
               eclipseOrbRectRef.current = null;
-              if (panelRef.current) panelRef.current.dataset.sizeAnimating = 'true';
               eclipseOrbRef.current?.removeAttribute('data-orb-active');
+              // Only mark sizeAnimating during genuine viewMode width/height resizes (never on initial launch/close)
+              if (
+                panelRef.current &&
+                (sizeAnimTimerRef.current !== null || viewModeScrollAnchorRef.current !== null)
+              ) {
+                panelRef.current.dataset.sizeAnimating = 'true';
+              }
             }}
             onAnimationComplete={() => {
               eclipseOrbRectRef.current = null;
@@ -5059,6 +5086,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 applyViewModeScrollAnchor(true);
                 viewModeScrollAnchorRef.current = null;
               }
+              syncDockHeightNow(isWideLayout);
               chatLenisRef.current?.resize();
             }}
             onPointerMove={handleEclipsePointerMove}

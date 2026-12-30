@@ -2356,31 +2356,33 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         audio_overview: 'Audio Overview Discussion Script',
       };
       const kind: StudioGeneratorKind = item.type || 'briefing_doc';
-      const sourceList =
-        item.sourceNames && item.sourceNames.length > 0
-          ? item.sourceNames.slice(0, 4).join(', ') + (item.sourceNames.length > 4 ? ` (+${item.sourceNames.length - 4} more)` : '')
-          : effectiveGroundingSources.slice(0, 4).map((s) => s.title).join(', ') || 'Active Studio Sources';
+      const cleanedTitle =
+        item.title
+          .replace(/\s*-\s*(BRIEFING DOC|STUDY GUIDE|ESSENTIAL NOTES|TOPICS COVERED|FAQ|AUDIO OVERVIEW)$/i, '')
+          .replace(/\.(pdf|docx?|pptx?|xlsx?|txt|md|csv)$/i, '')
+          .trim() || 'Reference Briefing';
+      const wordCount = item.content.trim().split(/\s+/).filter(Boolean).length;
 
-      return buildTextPdfAttachment(item.title, item.content, 0, {
+      return buildTextPdfAttachment(cleanedTitle, item.content, 0, {
         subtitle: subtitleByType[kind],
         metadataLines: [
-          { label: 'Workspace', value: (workspaceName || 'Aether Studio').trim() },
-          { label: 'Sources Covered', value: sourceList },
-          { label: 'Synthesizer', value: item.modelUsed || activeModelObj.name },
+          { label: 'Edition', value: 'Aether Reference Manual (v2.74)' },
+          { label: 'Format', value: subtitleByType[kind] },
+          { label: 'Scope', value: `${wordCount.toLocaleString()} Words · Comprehensive Reference Edition` },
           {
-            label: 'Generated',
+            label: 'Date',
             value: new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }),
           },
         ],
         overviewBlurb:
           kind === 'briefing_doc'
-            ? 'Exhaustive multi-source briefing covering every chapter, conceptual framework, analytical comparison, and practical takeaway.'
+            ? 'A structured reference manual compiling key concepts, formal definitions, comparative tables, and comprehensive takeaways.'
             : kind === 'study_guide'
-            ? 'Complete curriculum inventory mapping all topics, subtopics, estimated study durations, and mastery checkpoints.'
-            : 'Structured knowledge synthesis compiled directly from grounded workspace sources in Aether Studio.',
+            ? 'A complete curriculum roadmap detailing every topic, subtopic, estimated study duration, and mastery checkpoint.'
+            : 'A unified knowledge reference synthesizing core principles, worked examples, and structured explanations.',
       });
     },
-    [workspaceName, effectiveGroundingSources, activeModelObj.name]
+    []
   );
 
   const handleDownloadAttachmentPdf = useCallback((att: ChatAttachment) => {
@@ -2429,9 +2431,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     }
     setIsSynthesizing(true);
     try {
+      const studioSourceBudget =
+        type === 'module_notes' || type === 'study_guide' || type === 'briefing_doc' ? 180_000 : 220_000;
       const packedStudioSources = packSourcesFairly(
         effectiveGroundingSources.map((s) => ({ title: s.title, content: s.content })),
-        340_000
+        studioSourceBudget
       ).packedSources;
       const sourceNames = effectiveGroundingSources.map((s) => s.title);
       const data = await synthesizeStudyDocument({

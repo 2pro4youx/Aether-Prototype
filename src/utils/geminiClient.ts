@@ -76,26 +76,26 @@ export const AVAILABLE_GEMINI_MODELS: GeminiModelInfo[] = [
   {
     id: 'gemini-4-carbon',
     name: 'Gemini 4 Carbon',
-    tag: 'Pro Limit · Balanced Pro & Coding',
+    tag: 'Paid Key · Pro Coding (Auto-Fallback on Free Tier)',
     badge: 'Gemini 4 Pro',
-    limitTier: 'Pro Limit',
-    description: 'High-capability Gemini 4 balanced model engineered for software architecture, research synthesis, and STEM reasoning.',
+    limitTier: 'Paid / Pro',
+    description: 'High-capability Gemini 4 balanced model engineered for software architecture, research synthesis, and STEM reasoning (auto-falls back to Hydrogen/Flash on Free Tier keys).',
   },
   {
     id: 'gemini-4-neon',
     name: 'Gemini 4 Neon',
-    tag: 'Pro Limit · Frontier STEM Reasoning',
+    tag: 'Paid Key · Frontier STEM (Auto-Fallback on Free Tier)',
     badge: 'Frontier STEM',
-    limitTier: 'Pro STEM',
-    description: 'Frontier Gemini 4 intelligence designed for multi-step scientific derivations, complex proofs, and deep code analysis.',
+    limitTier: 'Paid / STEM',
+    description: 'Frontier Gemini 4 intelligence designed for multi-step scientific derivations, complex proofs, and deep code analysis (auto-falls back on Free Tier keys).',
   },
   {
     id: 'gemini-4-argon',
     name: 'Gemini 4 Argon',
-    tag: 'Deep Limit · Extended Thinking & Proofs',
+    tag: 'Paid Key · Extended Thinking (Auto-Fallback on Free Tier)',
     badge: 'Extended Thinking',
-    limitTier: 'Deep Limit',
-    description: 'Maximum-depth Gemini 4 reasoning engine configured for exhaustive mathematical proofs, multi-source synthesis, and complex architectures.',
+    limitTier: 'Paid / Deep',
+    description: 'Maximum-depth Gemini 4 reasoning engine configured for exhaustive mathematical proofs and complex architectures (auto-falls back on Free Tier keys).',
   },
 ];
 
@@ -581,21 +581,32 @@ export function mapClientRestModel(model?: string): string {
 }
 
 function buildClientCandidateModels(mappedModel: string): string[] {
-  const isDedicatedPro =
+  if (
     mappedModel === 'gemini-4-argon' ||
     mappedModel === 'gemini-4-carbon' ||
-    mappedModel === 'gemini-4-neon';
-  if (isDedicatedPro) return [mappedModel];
+    mappedModel === 'gemini-4-neon'
+  ) {
+    return Array.from(
+      new Set([
+        mappedModel,
+        'gemini-4-hydrogen',
+        'gemini-helium',
+        'gemini-3.5-flash-lite',
+        'gemini-3.6-flash',
+        'gemini-3.1-flash-lite',
+      ])
+    );
+  }
 
   if (mappedModel === 'gemini-2.5-flash-lite') {
-    return ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+    return ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-helium', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
   }
   if (mappedModel === 'gemini-2.5-flash') {
-    return ['gemini-2.5-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+    return ['gemini-2.5-flash', 'gemini-3.6-flash', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
   }
 
   return Array.from(
-    new Set([mappedModel, 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'])
+    new Set([mappedModel, 'gemini-3.5-flash-lite', 'gemini-helium', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'])
   );
 }
 
@@ -618,7 +629,12 @@ function buildClientThinkingConfig(
   if (model === 'gemini-4-argon' || model === 'gemini-4-neon') {
     return { thinkingLevel: 'HIGH' };
   }
-  if (model === 'gemini-4-hydrogen' || model === 'gemini-4-carbon' || model === 'gemini-3.6-flash') {
+  if (
+    model === 'gemini-4-hydrogen' ||
+    model === 'gemini-4-carbon' ||
+    model === 'gemini-helium' ||
+    model === 'gemini-3.6-flash'
+  ) {
     return { thinkingLevel: enableThinking ? 'HIGH' : 'LOW' };
   }
   if (model === 'gemini-3.5-flash-lite' || model === 'gemini-3.1-flash-lite') {
@@ -827,13 +843,13 @@ async function callDirectGoogleRest(options: {
         ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`
         : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`;
 
-      const modelThinking = buildClientThinkingConfig(m, enableThinking);
+      const modelThinking = generationConfig?.thinkingConfig || buildClientThinkingConfig(m, enableThinking);
       const isLegacy25 = m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite';
       const perAttemptMs = isLegacy25
         ? Math.min(timeoutMs, 12000)
-        : isDedicatedPro || enableThinking || allowWebTools
-        ? Math.min(timeoutMs, 95000)
-        : Math.min(timeoutMs, 32000);
+        : isDedicatedPro || enableThinking || allowWebTools || timeoutMs > 60000
+        ? Math.min(timeoutMs, 115000)
+        : Math.min(timeoutMs, 36000);
 
       const buildPayload = (
         includeThinking: boolean,
@@ -850,7 +866,10 @@ async function callDirectGoogleRest(options: {
         }
         const nextGenConfig: Record<string, any> = { ...(generationConfig || {}) };
         if (includeThinking && modelThinking) {
-          nextGenConfig.thinkingConfig = modelThinking;
+          nextGenConfig.thinkingConfig =
+            m === 'gemini-3.5-flash-lite' || m === 'gemini-3.1-flash-lite'
+              ? { thinkingLevel: 'LOW' }
+              : modelThinking;
         } else {
           delete nextGenConfig.thinkingConfig;
         }
@@ -914,7 +933,12 @@ async function callDirectGoogleRest(options: {
           if (step === attemptMatrix.length - 1) break;
           const checkData = await resp.clone().json().catch(() => null);
           const checkMsg = String(checkData?.error?.message || '');
-          if (isClientDeprecationOrNotFoundError(resp.status, checkMsg) || isAuthErrorResponse(resp.status, checkMsg)) {
+          if (
+            isClientDeprecationOrNotFoundError(resp.status, checkMsg) ||
+            isAuthErrorResponse(resp.status, checkMsg) ||
+            checkMsg.toLowerCase().includes('limit: 0') ||
+            checkMsg.toLowerCase().includes('free_tier')
+          ) {
             break;
           }
           if (rank > 0 && isClientQuotaError(resp.status, checkMsg)) {
@@ -2029,11 +2053,19 @@ export async function synthesizeStudyDocument(options: {
   }
   const apiKey = getActiveGeminiApiKey();
 
+  const isHeavySynthesis = type === 'module_notes' || type === 'study_guide' || type === 'briefing_doc';
+  const effectiveModelForBackend =
+    type === 'module_notes'
+      ? model === 'gemini-4-argon' || model === 'gemini-4-neon'
+        ? model
+        : 'gemini-4-carbon'
+      : model;
+
   const backendRes = await postBackendJson<{ title: string; content: string; modelUsed?: string }>(
     '/api/gemini/synthesize',
-    { type, sources, title, model },
+    { type, sources, title, model: effectiveModelForBackend },
     apiKey,
-    type === 'module_notes' || type === 'study_guide' || type === 'briefing_doc' ? 95000 : 60000
+    isHeavySynthesis ? 240000 : 110000
   );
 
   if (backendRes.status === 'ok') {
@@ -2080,7 +2112,10 @@ export async function synthesizeStudyDocument(options: {
 
   const restResult = await callDirectGoogleRest({
     apiKey,
-    model: model || 'gemini-3.5-flash-lite',
+    model: effectiveModelForBackend || 'gemini-3.5-flash-lite',
+    enableThinking: isHeavySynthesis,
+    generationConfig: isHeavySynthesis ? { thinkingConfig: { thinkingLevel: 'MEDIUM' } } : undefined,
+    timeoutMs: isHeavySynthesis ? 240000 : 110000,
     contents: [{ role: 'user', parts: [{ text: `${synthesisPrompt}\n\n${combinedSources}` }] }],
     systemInstruction: 'You are an elite academic synthesizer. Produce beautifully formatted, deduplicated, deeply insightful markdown documents.',
   });

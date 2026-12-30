@@ -358,7 +358,7 @@ function wrapInlineRuns(
   for (const run of runs) {
     const font = styleToFont(run.style, baseStyle);
     const isCode = run.style === 'code';
-    const size = isCode ? Math.max(7.5, fontSize - 0.8) : fontSize;
+    const size = isCode ? Math.max(6.2, fontSize - 0.7) : fontSize;
     const color = isCode ? codeColor : baseColor;
 
     if (isCode) {
@@ -439,7 +439,7 @@ function wrapInlineRuns(
         let chunk = '';
         let chunkW = 0;
         for (const ch of atom.text) {
-          const cw = measureTextWidth(ch, atom.font, atom.size);
+          const cw = measureTextWidth(ch, atom.font, atom.size) * 1.03;
           if (chunkW + cw > maxWidth && chunk) {
             currentAtoms.push({ ...atom, text: chunk, width: chunkW });
             flushLine();
@@ -465,7 +465,7 @@ function wrapInlineRuns(
           let chunk = '';
           let chunkW = 0;
           for (const ch of atom.text) {
-            const cw = measureTextWidth(ch, atom.font, atom.size);
+            const cw = measureTextWidth(ch, atom.font, atom.size) * 1.03;
             if (chunkW + cw > maxWidth && chunk) {
               currentAtoms.push({ ...atom, text: chunk, width: chunkW });
               flushLine();
@@ -746,21 +746,32 @@ function drawRunningChrome(
   );
   cmds.push(`0.85 w ${COLOR_NAVY} RG ${MARGIN_L} 750 m ${PAGE_W - MARGIN_R} 750 l S`);
 
-  // Bottom footer rule & text
+  // Bottom footer rule & text (mathematically clamped so left text never collides with center page number)
   cmds.push(`0.6 w ${COLOR_BORDER} RG ${MARGIN_L} 46 m ${PAGE_W - MARGIN_R} 46 l S`);
-  const leftFooter = `${shortTitle} - Reference Manual`;
-  const clippedFooterLeft = leftFooter.length > 52 ? `${leftFooter.slice(0, 49)}...` : leftFooter;
-  cmds.push(`BT /F1 8 Tf ${COLOR_LIGHT_MUTED} rg ${MARGIN_L} 33 Td (${encodePdfLiteral(clippedFooterLeft)}) Tj ET`);
-
   const pageNumStr = String(pageNum);
   const pageNumW = measureTextWidth(pageNumStr, 'F2', 8.5);
+  const pageNumCenterLeft = (PAGE_W - pageNumW) / 2;
+
+  let clippedBrand = footerBrand;
+  const maxBrandW = Math.max(70, PAGE_W - MARGIN_R - (pageNumCenterLeft + pageNumW + 14));
+  while (clippedBrand.length > 6 && measureTextWidth(clippedBrand, 'F1', 8) > maxBrandW) {
+    clippedBrand = clippedBrand.slice(0, -4).trim() + '...';
+  }
+
+  let clippedFooterLeft = `${shortTitle} - Reference Manual`;
+  const maxFooterLeftW = Math.max(80, pageNumCenterLeft - MARGIN_L - 16);
+  while (clippedFooterLeft.length > 8 && measureTextWidth(clippedFooterLeft, 'F1', 8) > maxFooterLeftW) {
+    clippedFooterLeft = clippedFooterLeft.slice(0, -4).trim() + '...';
+  }
+  cmds.push(`BT /F1 8 Tf ${COLOR_LIGHT_MUTED} rg ${MARGIN_L} 33 Td (${encodePdfLiteral(clippedFooterLeft)}) Tj ET`);
+
   cmds.push(
-    `BT /F2 8.5 Tf ${COLOR_MUTED} rg ${((PAGE_W - pageNumW) / 2).toFixed(2)} 33 Td (${encodePdfLiteral(pageNumStr)}) Tj ET`
+    `BT /F2 8.5 Tf ${COLOR_MUTED} rg ${pageNumCenterLeft.toFixed(2)} 33 Td (${encodePdfLiteral(pageNumStr)}) Tj ET`
   );
 
-  const brandW = measureTextWidth(footerBrand, 'F1', 8);
+  const brandW = measureTextWidth(clippedBrand, 'F1', 8);
   cmds.push(
-    `BT /F1 8 Tf ${COLOR_LIGHT_MUTED} rg ${(PAGE_W - MARGIN_R - brandW).toFixed(2)} 33 Td (${encodePdfLiteral(footerBrand)}) Tj ET`
+    `BT /F1 8 Tf ${COLOR_LIGHT_MUTED} rg ${(PAGE_W - MARGIN_R - brandW).toFixed(2)} 33 Td (${encodePdfLiteral(clippedBrand)}) Tj ET`
   );
 }
 
@@ -966,7 +977,7 @@ export function generateNotebookLmPdfDataUrl(options: NotebookLmPdfOptions): {
       const innerW = CONTENT_W - padX * 2;
       const wrappedLines: string[] = [];
       for (const rawCodeLine of block.codeLines) {
-        wrappedLines.push(...wrapPlainMonospace(rawCodeLine, innerW, 8.6));
+        wrappedLines.push(...wrapPlainMonospace(rawCodeLine.replace(/\t/g, '    '), innerW, 8.6));
       }
 
       // Render in chunks across pages if long
@@ -1015,15 +1026,16 @@ export function generateNotebookLmPdfDataUrl(options: NotebookLmPdfOptions): {
 
     if (block.kind === 'table') {
       const colWidths = computeTableColumnWidths(block.headers, block.rows, CONTENT_W);
-      const cellPadX = 6;
-      const cellPadY = 5.5;
-      const headerFontSize = 8.8;
-      const bodyFontSize = 8.6;
-      const lineLeading = 12;
+      const colCount = Math.max(1, colWidths.length);
+      const cellPadX = colCount >= 6 ? 4 : 6;
+      const cellPadY = colCount >= 6 ? 4.5 : 5.5;
+      const headerFontSize = colCount >= 7 ? 7.2 : colCount === 6 ? 7.8 : colCount === 5 ? 8.2 : 8.8;
+      const bodyFontSize = colCount >= 7 ? 7.0 : colCount === 6 ? 7.5 : colCount === 5 ? 8.0 : 8.6;
+      const lineLeading = colCount >= 6 ? 10.5 : 12;
 
       const wrapTableRow = (cells: InlineRun[][], isHeader: boolean) => {
         const wrappedCells = cells.map((cellRuns, cIdx) => {
-          const w = Math.max(20, colWidths[cIdx] - cellPadX * 2);
+          const w = Math.max(14, colWidths[cIdx] - cellPadX * 2 - 4);
           return wrapInlineRuns(cellRuns, w, isHeader ? headerFontSize : bodyFontSize, {
             baseStyle: isHeader ? 'bold' : 'regular',
             color: isHeader ? COLOR_WHITE : COLOR_INK,
@@ -1105,69 +1117,108 @@ export function generateNotebookLmPdfDataUrl(options: NotebookLmPdfOptions): {
   coverCmds.push(`${COLOR_NAVY} rg 0 0 24 ${PAGE_H} re f`);
   coverCmds.push(`${COLOR_AMBER} rg 24 0 5.5 ${PAGE_H} re f`);
 
-  let coverY = 556;
-  const coverTitleWrapped = wrapInlineRuns(
+  const coverMaxTextW = CONTENT_W - 36;
+  const coverSafeCenterX = (lineW: number) =>
+    Math.max(48, Math.min(PAGE_W - 44 - lineW, (29.5 + PAGE_W - lineW) / 2));
+
+  let titleFontSize = 25;
+  let coverTitleWrapped = wrapInlineRuns(
     [{ text: cleanTitle, style: 'bold' }],
-    CONTENT_W - 20,
-    25,
+    coverMaxTextW,
+    titleFontSize,
     { baseStyle: 'bold', color: COLOR_NAVY }
   );
-  for (const lineRuns of coverTitleWrapped) {
+  if (coverTitleWrapped.length > 3) {
+    titleFontSize = 21;
+    coverTitleWrapped = wrapInlineRuns(
+      [{ text: cleanTitle, style: 'bold' }],
+      coverMaxTextW,
+      titleFontSize,
+      { baseStyle: 'bold', color: COLOR_NAVY }
+    );
+  }
+  if (coverTitleWrapped.length > 4) {
+    titleFontSize = 18;
+    coverTitleWrapped = wrapInlineRuns(
+      [{ text: cleanTitle, style: 'bold' }],
+      coverMaxTextW,
+      titleFontSize,
+      { baseStyle: 'bold', color: COLOR_NAVY }
+    );
+  }
+
+  let coverY = coverTitleWrapped.length > 2 ? 580 : 556;
+  const titleLineStep = Math.round(titleFontSize * 1.28);
+  for (const lineRuns of coverTitleWrapped.slice(0, 5)) {
     const lineW = lineRuns.reduce((sum, r) => Math.max(sum, r.x + r.width), 0);
-    const startX = (PAGE_W - lineW) / 2;
-    drawPositionedRuns(coverCmds, lineRuns, startX, coverY);
-    coverY -= 32;
+    drawPositionedRuns(coverCmds, lineRuns, coverSafeCenterX(lineW), coverY);
+    coverY -= titleLineStep;
   }
 
   coverY -= 4;
   const subWrapped = wrapInlineRuns(
     [{ text: subtitle, style: 'regular' }],
-    CONTENT_W - 40,
+    coverMaxTextW - 12,
     12.5,
     { color: COLOR_AMBER }
   );
-  for (const lineRuns of subWrapped) {
+  for (const lineRuns of subWrapped.slice(0, 3)) {
     const lineW = lineRuns.reduce((sum, r) => Math.max(sum, r.x + r.width), 0);
-    drawPositionedRuns(coverCmds, lineRuns, (PAGE_W - lineW) / 2, coverY);
+    drawPositionedRuns(coverCmds, lineRuns, coverSafeCenterX(lineW), coverY);
     coverY -= 18;
   }
 
   // Thick Amber rule divider
   coverY -= 10;
-  coverCmds.push(`2.2 w ${COLOR_AMBER} RG 76 ${coverY.toFixed(2)} m 562 ${coverY.toFixed(2)} l S`);
-  coverY -= 32;
+  coverCmds.push(`2.2 w ${COLOR_AMBER} RG 72 ${coverY.toFixed(2)} m 568 ${coverY.toFixed(2)} l S`);
+  coverY -= 30;
 
   const defaultMeta: Array<{ label: string; value: string }> = options.metadataLines?.length
     ? options.metadataLines
     : [
-        { label: 'Workspace', value: 'Aether Studio Knowledge Engine' },
-        { label: 'Format', value: 'Comprehensive Structured Briefing & Reference Manual' },
+        { label: 'Document Edition', value: 'Aether Reference Manual' },
+        { label: 'Format', value: 'Comprehensive Structured Reference Edition' },
         { label: 'Sections Indexed', value: `${Math.max(1, tocEntries.length)} Core Sections` },
-        { label: 'Generated Date', value: dateLabel },
+        { label: 'Date', value: dateLabel },
       ];
 
   for (const meta of defaultMeta) {
+    if (coverY < 96) break;
     const labelTxt = `${meta.label}: `;
-    const valTxt = meta.value;
-    const lw = measureTextWidth(labelTxt, 'F2', 9.8);
-    const vw = measureTextWidth(valTxt, 'F1', 9.8);
-    const sx = (PAGE_W - (lw + vw)) / 2;
-    coverCmds.push(`BT /F2 9.8 Tf ${COLOR_INK} rg ${sx.toFixed(2)} ${coverY.toFixed(2)} Td (${encodePdfLiteral(labelTxt)}) Tj ET`);
-    coverCmds.push(`BT /F1 9.8 Tf ${COLOR_MUTED} rg ${(sx + lw).toFixed(2)} ${coverY.toFixed(2)} Td (${encodePdfLiteral(valTxt)}) Tj ET`);
-    coverY -= 16;
+    const metaWrapped = wrapInlineRuns(
+      [
+        { text: labelTxt, style: 'bold' },
+        { text: meta.value, style: 'regular' },
+      ],
+      coverMaxTextW - 16,
+      9.8,
+      { color: COLOR_MUTED, codeColor: COLOR_NAVY }
+    );
+    for (const lineRuns of metaWrapped) {
+      if (coverY < 96) break;
+      const styledRuns = lineRuns.map((r, rIdx) =>
+        rIdx === 0 && r.font === 'F2' && r.text.startsWith(meta.label)
+          ? { ...r, color: COLOR_INK }
+          : r
+      );
+      const lineW = styledRuns.reduce((sum, r) => Math.max(sum, r.x + r.width), 0);
+      drawPositionedRuns(coverCmds, styledRuns, coverSafeCenterX(lineW), coverY);
+      coverY -= 15.5;
+    }
   }
 
-  coverY -= 14;
+  coverY -= 12;
   const defaultBlurb =
     options.overviewBlurb ||
     'A structured reference companion synthesizing source knowledge, core frameworks, analytical tables, and verified findings.';
-  const blurbWrapped = wrapInlineRuns([{ text: defaultBlurb, style: 'italic' }], CONTENT_W - 60, 9.8, {
+  const blurbWrapped = wrapInlineRuns([{ text: defaultBlurb, style: 'italic' }], coverMaxTextW - 24, 9.8, {
     baseStyle: 'italic',
     color: COLOR_MUTED,
   });
   for (const lineRuns of blurbWrapped) {
+    if (coverY < 66) break;
     const lineW = lineRuns.reduce((sum, r) => Math.max(sum, r.x + r.width), 0);
-    drawPositionedRuns(coverCmds, lineRuns, (PAGE_W - lineW) / 2, coverY);
+    drawPositionedRuns(coverCmds, lineRuns, coverSafeCenterX(lineW), coverY);
     coverY -= 14.5;
   }
 

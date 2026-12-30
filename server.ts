@@ -99,7 +99,18 @@ function redactSecrets(input: string): string {
 function safeErrorMessage(err: unknown, fallback: string): string {
   const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : fallback;
   const cleaned = redactSecrets(raw).trim();
-  return cleaned || fallback;
+  if (!cleaned) return fallback;
+  const lower = cleaned.toLowerCase();
+  if (
+    (lower.includes('resource_exhausted') || lower.includes('quota exceeded') || lower.includes('rate-limits')) &&
+    (lower.includes('limit: 0') || lower.includes('free_tier'))
+  ) {
+    return 'Selected model requires a billing-enabled (Paid) Gemini API key, and fallback models are currently rate-limited. Switch to Gemini 3.5 Flash Lite / Gemini 4 Hydrogen or use a paid API key in Settings.';
+  }
+  if (lower.includes('resource_exhausted') || lower.includes('quota exceeded')) {
+    return 'Gemini API quota temporarily exceeded across available models. Please wait a moment and retry, or check Settings > Secrets / Billing.';
+  }
+  return cleaned;
 }
 
 const PLACEHOLDER_KEYS = new Set(['API_KEY', 'YOUR_API_KEY', 'MY_GEMINI_API_KEY', 'REPLACE_ME']);
@@ -182,22 +193,59 @@ function mapServerModel(model?: string): string {
 }
 
 function buildServerCandidateModels(targetModel: string): string[] {
-  const isDedicatedPro =
+  if (
     targetModel === 'gemini-4-argon' ||
     targetModel === 'gemini-4-carbon' ||
-    targetModel === 'gemini-4-neon';
-  if (isDedicatedPro) return [targetModel];
+    targetModel === 'gemini-4-neon'
+  ) {
+    // Try user-selected Pro model first (works on paid keys), then automatically fall back
+    // to free-tier-capable Gemini 4 / Flash models when Free Tier keys return limit: 0 / 429.
+    return Array.from(
+      new Set([
+        targetModel,
+        'gemini-4-hydrogen',
+        'gemini-helium',
+        'gemini-3.5-flash-lite',
+        'gemini-3.6-flash',
+        'gemini-3.1-flash-lite',
+      ])
+    );
+  }
 
   if (targetModel === 'gemini-2.5-flash-lite') {
-    return ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+    return ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-helium', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
   }
   if (targetModel === 'gemini-2.5-flash') {
-    return ['gemini-2.5-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+    return ['gemini-2.5-flash', 'gemini-3.6-flash', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
   }
 
   return Array.from(
-    new Set([targetModel, 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'])
+    new Set([targetModel, 'gemini-3.5-flash-lite', 'gemini-helium', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'])
   );
+}
+
+function buildBestAvailableSynthesisModels(requestedModel: string, type: string): string[] {
+  if (type === 'module_notes') {
+    // For Essential Notes: prioritize the strongest balanced Pro models available for the user's tier
+    // (Carbon / Neon / Argon on Pro Trial & Paid keys), cascading seamlessly to Hydrogen / Helium / Flash Lite.
+    const proFront =
+      requestedModel === 'gemini-4-argon'
+        ? ['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-neon']
+        : requestedModel === 'gemini-4-neon'
+        ? ['gemini-4-neon', 'gemini-4-carbon']
+        : ['gemini-4-carbon', 'gemini-4-neon'];
+    return Array.from(
+      new Set([
+        ...proFront,
+        'gemini-4-hydrogen',
+        'gemini-helium',
+        'gemini-3.5-flash-lite',
+        'gemini-3.6-flash',
+        'gemini-3.1-flash-lite',
+      ])
+    );
+  }
+  return buildServerCandidateModels(requestedModel);
 }
 
 function isDeprecationOrNotFoundError(status: number | undefined, message: string): boolean {
@@ -212,6 +260,15 @@ function isDeprecationOrNotFoundError(status: number | undefined, message: strin
   );
 }
 
+function isZeroQuotaOrBillingError(status: number | undefined, message: string): boolean {
+  const lower = message.toLowerCase();
+  if (lower.includes('limit: 0')) return true;
+  return (
+    (status === 429 || lower.includes('429') || lower.includes('resource_exhausted')) &&
+    (lower.includes('free_tier') || lower.includes('plan and billing') || lower.includes('paid'))
+  );
+}
+
 function buildThinkingConfigForModel(
   model: string,
   enableThinking: boolean
@@ -219,7 +276,12 @@ function buildThinkingConfigForModel(
   if (model === 'gemini-4-argon' || model === 'gemini-4-neon') {
     return { thinkingLevel: ThinkingLevel.HIGH };
   }
-  if (model === 'gemini-4-hydrogen' || model === 'gemini-4-carbon' || model === 'gemini-3.6-flash') {
+  if (
+    model === 'gemini-4-hydrogen' ||
+    model === 'gemini-4-carbon' ||
+    model === 'gemini-helium' ||
+    model === 'gemini-3.6-flash'
+  ) {
     return {
       thinkingLevel: enableThinking ? ThinkingLevel.HIGH : ThinkingLevel.LOW,
     };
@@ -577,10 +639,14 @@ async function callVertexExpressRest(
   apiKey: string,
   model: string,
   contents: any,
-  config?: Record<string, any>
+  config?: Record<string, any>,
+  options?: { candidateModels?: string[]; timeoutMs?: number }
 ): Promise<{ text: string; modelUsed: string; groundingSources: GroundingWebSource[] }> {
   const mapped = mapServerModel(model);
-  const models = buildServerCandidateModels(mapped);
+  const models = options?.candidateModels?.length
+    ? Array.from(new Set(options.candidateModels.map((m) => mapServerModel(m))))
+    : buildServerCandidateModels(mapped);
+  const perAttemptMs = options?.timeoutMs ?? 115000;
   let primaryError: any = null;
   let lastError: any = null;
 
@@ -627,46 +693,72 @@ async function callVertexExpressRest(
       return body;
     };
 
-    const sendVertex = async (payload: Record<string, any>) =>
-      fetch(
-        `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: JSON.stringify(payload),
+    const sendVertex = async (payload: Record<string, any>) => {
+      const ac = new AbortController();
+      const t = setTimeout(() => ac.abort(), perAttemptMs);
+      try {
+        return await fetch(
+          `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            signal: ac.signal,
+            body: JSON.stringify(payload),
+          }
+        );
+      } finally {
+        clearTimeout(t);
+      }
+    };
+
+    try {
+      let resp = await sendVertex(buildBody());
+
+      if (!resp.ok) {
+        const peekJson = await resp.clone().json().catch(() => null);
+        const peekMsg = String(peekJson?.error?.message || '');
+        if (!isZeroQuotaOrBillingError(resp.status, peekMsg) && !isAuthErrorStatus(resp.status, peekMsg)) {
+          if ((resp.status === 400 || resp.status === 429) && Array.isArray(config?.tools) && config.tools.length > 1) {
+            resp = await sendVertex(buildBody([{ googleSearch: {} }]));
+          }
+          if (!resp.ok && (resp.status === 400 || resp.status === 429) && Array.isArray(config?.tools) && config.tools.length > 0) {
+            resp = await sendVertex(buildBody(null));
+          }
         }
-      );
+      }
 
-    let resp = await sendVertex(buildBody());
+      if (resp.ok) {
+        const data = await resp.json();
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const text = parts
+          .filter((p: any) => !p.thought && typeof p.text === 'string')
+          .map((p: any) => p.text)
+          .join('\n\n')
+          .trim();
+        const groundingSources = extractGroundingSources(data);
+        return { text: text || 'No response generated from the model.', modelUsed: m, groundingSources };
+      }
 
-    if (!resp.ok && (resp.status === 400 || resp.status === 429) && Array.isArray(config?.tools) && config.tools.length > 1) {
-      resp = await sendVertex(buildBody([{ googleSearch: {} }]));
-    }
-    if (!resp.ok && (resp.status === 400 || resp.status === 429) && Array.isArray(config?.tools) && config.tools.length > 0) {
-      resp = await sendVertex(buildBody(null));
-    }
-
-    if (resp.ok) {
-      const data = await resp.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const text = parts
-        .filter((p: any) => !p.thought && typeof p.text === 'string')
-        .map((p: any) => p.text)
-        .join('\n\n')
-        .trim();
-      const groundingSources = extractGroundingSources(data);
-      return { text: text || 'No response generated from the model.', modelUsed: m, groundingSources };
-    }
-
-    const errJson = await resp.json().catch(() => null);
-    const errMessage = errJson?.error?.message || `HTTP ${resp.status}: ${resp.statusText}`;
-    lastError = new Error(errMessage);
-    if (idx === 0) primaryError = lastError;
-    if (isAuthErrorStatus(resp.status, errMessage)) {
-      throw lastError;
+      const errJson = await resp.json().catch(() => null);
+      const errMessage = errJson?.error?.message || `HTTP ${resp.status}: ${resp.statusText}`;
+      lastError = new Error(errMessage);
+      if (idx === 0) primaryError = lastError;
+      if (isAuthErrorStatus(resp.status, errMessage)) {
+        throw lastError;
+      }
+    } catch (err: any) {
+      lastError = err?.name === 'AbortError'
+        ? new Error(`Vertex model ${m} timed out after ${Math.round(perAttemptMs / 1000)}s`)
+        : err instanceof Error
+        ? err
+        : new Error(String(err));
+      if (idx === 0) primaryError = lastError;
+      if (isAuthErrorStatus(0, lastError.message)) {
+        throw lastError;
+      }
     }
   }
 
@@ -1366,8 +1458,8 @@ app.post('/api/gemini/chat', async (req, res) => {
           if (isAuthErrorStatus(numericStatus, msg)) {
             throw err;
           }
-          // Fast-fail deprecated/unavailable models directly to next active candidate
-          if (isDeprecationOrNotFoundError(numericStatus, msg)) {
+          // Fast-fail deprecated or tier-blocked (limit: 0) models directly to next candidate
+          if (isDeprecationOrNotFoundError(numericStatus, msg) || isZeroQuotaOrBillingError(numericStatus, msg)) {
             break;
           }
           const isQuotaErr = isQuotaOrRateLimitError(numericStatus, msg);
@@ -2032,7 +2124,7 @@ app.post('/api/gemini/stream', async (req, res) => {
           if (isAuthErrorStatus(status, msg)) {
             throw streamErr;
           }
-          if (isDeprecationOrNotFoundError(status, msg)) {
+          if (isDeprecationOrNotFoundError(status, msg) || isZeroQuotaOrBillingError(status, msg)) {
             break;
           }
           if (cfgToolCount > 0 && isQuotaOrRateLimitError(status, msg)) {
@@ -2091,26 +2183,50 @@ app.post('/api/gemini/stream', async (req, res) => {
   }
 });
 
-// Helper for robust generation with automatic retry and model fallback (handles 503 high-demand spikes)
+// Helper for robust generation with automatic retry and model fallback (handles 503 high-demand, timeouts & 429 tier limits)
 async function generateWithModelFallback(
   ai: GoogleGenAI,
   preferredModel: string,
   contents: any,
-  config?: any
+  config?: any,
+  options?: {
+    candidateModels?: string[];
+    perAttemptTimeoutMs?: number;
+    thinkingLevelOverride?: ThinkingLevel;
+  }
 ) {
-  const uniqueModels = buildServerCandidateModels(mapServerModel(preferredModel));
+  const uniqueModels = options?.candidateModels?.length
+    ? Array.from(new Set(options.candidateModels.map((m) => mapServerModel(m))))
+    : buildServerCandidateModels(mapServerModel(preferredModel));
+  const perAttemptTimeoutMs = options?.perAttemptTimeoutMs ?? 115000;
   let primaryError: any = null;
   let lastError: any = null;
 
   for (let idx = 0; idx < uniqueModels.length; idx++) {
     const model = uniqueModels[idx];
+    const perModelConfig: Record<string, any> = { ...(config || {}) };
+    if (options?.thinkingLevelOverride && !perModelConfig.thinkingConfig) {
+      if (model.startsWith('gemini-4-') || model === 'gemini-helium' || model.startsWith('gemini-3.')) {
+        perModelConfig.thinkingConfig = {
+          thinkingLevel:
+            model === 'gemini-3.5-flash-lite' || model === 'gemini-3.1-flash-lite'
+              ? ThinkingLevel.LOW
+              : options.thinkingLevelOverride,
+        };
+      }
+    }
+
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const response = await ai.models.generateContent({
-          model,
-          contents,
-          config,
-        });
+        const response = await withAttemptTimeout(
+          ai.models.generateContent({
+            model,
+            contents,
+            config: perModelConfig,
+          }),
+          perAttemptTimeoutMs,
+          `Model ${model}`
+        );
         if (response && (response.text !== undefined || (response.candidates && response.candidates.length > 0))) {
           return { response, modelUsed: model };
         }
@@ -2119,13 +2235,22 @@ async function generateWithModelFallback(
         if (idx === 0) primaryError = err;
         const msg = String(err?.message || err);
         const status = typeof (err?.status ?? err?.code) === 'number' ? (err?.status ?? err?.code) : undefined;
-        console.warn(`[Gemini Fallback] Model ${model} (attempt ${attempt + 1}) encountered: ${redactSecrets(msg)}`);
         if (isAuthErrorStatus(status, msg)) {
           throw err;
         }
-        if (isDeprecationOrNotFoundError(status, msg)) {
+        // Paid-only or deprecated models with limit: 0 fail immediately into free-tier candidates without redundant retries
+        if (isZeroQuotaOrBillingError(status, msg) || isDeprecationOrNotFoundError(status, msg)) {
+          if (idx < uniqueModels.length - 1) {
+            console.info(`[Gemini Fallback] ${model} unavailable on current key tier; switching to ${uniqueModels[idx + 1]}.`);
+          }
           break;
         }
+        // Timed-out model moves directly to next candidate instead of repeating a stalled attempt
+        if (status === 408 || msg.toLowerCase().includes('timed out')) {
+          console.warn(`[Gemini Fallback] ${model} timed out; advancing to next available model.`);
+          break;
+        }
+        console.warn(`[Gemini Fallback] Model ${model} (attempt ${attempt + 1}) transient error: ${redactSecrets(msg).slice(0, 220)}`);
         if (msg.includes('503') || msg.includes('429') || msg.includes('high demand') || msg.includes('UNAVAILABLE')) {
           await new Promise((resolve) => setTimeout(resolve, 350));
         } else {
@@ -2150,20 +2275,21 @@ app.post('/api/gemini/synthesize', async (req, res) => {
     }
 
     const boundedSources = sources.slice(0, 120);
+    const maxSourceChars = type === 'module_notes' || type === 'study_guide' || type === 'briefing_doc' ? 180_000 : 220_000;
     let totalChars = 0;
     const sourceChunks: string[] = [];
     for (let idx = 0; idx < boundedSources.length; idx++) {
       const s = boundedSources[idx] as { title?: unknown; content?: unknown };
       const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 200);
-      const remaining = Math.max(0, 360_000 - totalChars);
+      const remaining = Math.max(0, maxSourceChars - totalChars);
       if (remaining === 0) break;
       const leftCount = Math.max(1, boundedSources.length - idx);
-      const fairSlice = Math.max(4000, Math.floor(remaining / leftCount));
+      const fairSlice = Math.max(3000, Math.floor(remaining / leftCount));
       const rawStr = String(s?.content || '');
       const sContent =
-        rawStr.length <= remaining && boundedSources.length <= 25
+        rawStr.length <= fairSlice
           ? rawStr
-          : rawStr.slice(0, Math.min(remaining, Math.max(fairSlice, rawStr.length <= remaining ? rawStr.length : fairSlice)));
+          : rawStr.slice(0, fairSlice);
       totalChars += sContent.length;
       sourceChunks.push(`[Source ${idx + 1}: ${sTitle}]\n${sContent}`);
     }
@@ -2217,12 +2343,23 @@ app.post('/api/gemini/synthesize', async (req, res) => {
     const outputTypeLabel =
       type === 'module_notes' ? 'ESSENTIAL NOTES' : type.replace('_', ' ').toUpperCase();
 
+    const primaryModel = mapServerModel(requestedModel || 'gemini-3.5-flash-lite');
+    const candidateModels = buildBestAvailableSynthesisModels(primaryModel, type);
+    const isHeavySynthesis = type === 'module_notes' || type === 'study_guide' || type === 'briefing_doc';
+
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
       const vertexResult = await callVertexExpressRest(
         apiKey,
-        requestedModel || 'gemini-3.5-flash-lite',
+        candidateModels[0] || primaryModel,
         `${synthesisPrompt}\n\n${combinedSources}`,
-        { systemInstruction: synthesisSystemInstruction }
+        {
+          systemInstruction: synthesisSystemInstruction,
+          ...(isHeavySynthesis ? { thinkingConfig: { thinkingLevel: 'MEDIUM' } } : {}),
+        },
+        {
+          candidateModels,
+          timeoutMs: isHeavySynthesis ? 115000 : 85000,
+        }
       );
       return res.json({
         title: `${title} - ${outputTypeLabel}`,
@@ -2236,14 +2373,17 @@ app.post('/api/gemini/synthesize', async (req, res) => {
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
 
-    // Use fallback-enabled generator starting with gemini-3.5-flash-lite or requested model
-    const primaryModel = mapServerModel(requestedModel || 'gemini-3.5-flash-lite');
     const { response, modelUsed } = await generateWithModelFallback(
       ai,
-      primaryModel,
+      candidateModels[0] || primaryModel,
       `${synthesisPrompt}\n\n${combinedSources}`,
       {
         systemInstruction: synthesisSystemInstruction,
+      },
+      {
+        candidateModels,
+        perAttemptTimeoutMs: isHeavySynthesis ? 115000 : 85000,
+        thinkingLevelOverride: isHeavySynthesis ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW,
       }
     );
 

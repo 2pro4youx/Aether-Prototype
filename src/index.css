@@ -3163,6 +3163,13 @@ html:not(.lenis) {
 .floating-gemini-tile.acrylic-glass-panel-minimized,
 .eclipse-motion-surface.liquid-glass {
   contain: layout style;
+  /* Never CSS-transition transform on Motion-driven Eclipse surfaces (prevents launch spring jitter/lag) */
+  transition:
+    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.24s ease,
+    padding 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.2s ease !important;
 }
 
 .floating-gemini-tile.acrylic-glass-panel-minimized,
@@ -4219,6 +4226,12 @@ html:not(.lenis) {
   content-visibility: auto;
   contain-intrinsic-size: auto 76px;
   overflow-anchor: none;
+}
+
+/* Keep exact intrinsic heights ready immediately inside Eclipse's chatbox on launch (prevents scroll-to-bottom bubble snap) */
+.eclipse-scroll-surface .perf-virtual-msg {
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
 }
 
 /* Isolate per-block layout/style recalculation so editing one block never reflows sibling blocks */
