@@ -1878,12 +1878,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       orb.removeAttribute('data-orb-active');
       return;
     }
-    if (
-      document.documentElement.hasAttribute('data-aether-scrolling') ||
-      document.documentElement.hasAttribute('data-eclipse-scrolling')
-    ) {
-      return;
-    }
     if (!eclipseOrbRectRef.current) {
       eclipseOrbRectRef.current = panel.getBoundingClientRect();
     }

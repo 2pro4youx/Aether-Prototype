@@ -534,9 +534,7 @@ export function usePointerSpotlightEngine({
         return;
       }
       if (
-        isGlobalScrollingRef.current ||
         document.documentElement.hasAttribute('data-cards-dragging') ||
-        document.documentElement.hasAttribute('data-eclipse-scrolling') ||
         windowBlurPhaseRef.current === 'out' ||
         windowBlurPhaseRef.current === 'hold'
       ) {
@@ -568,11 +566,7 @@ export function usePointerSpotlightEngine({
       if (!pointerRafRef.current) {
         pointerRafRef.current = requestAnimationFrame(() => {
           pointerRafRef.current = null;
-          if (
-            isGlobalScrollingRef.current ||
-            document.documentElement.hasAttribute('data-cards-dragging') ||
-            document.documentElement.hasAttribute('data-eclipse-scrolling')
-          ) {
+          if (document.documentElement.hasAttribute('data-cards-dragging')) {
             return;
           }
           const pos = lastPointerPosRef.current;
@@ -610,13 +604,6 @@ export function usePointerSpotlightEngine({
 
     const resolveEligibleGlowChain = (targetEl: HTMLElement | null): HTMLElement[] => {
       if (!targetEl) return [];
-      if (
-        isGlobalScrollingRef.current ||
-        document.documentElement.hasAttribute('data-eclipse-scrolling') ||
-        targetEl.closest?.('[data-eclipse-scrolling="true"]')
-      ) {
-        return [];
-      }
       const chain: HTMLElement[] = [];
       let cursor: HTMLElement | null = targetEl;
 
@@ -866,7 +853,6 @@ export function usePointerSpotlightEngine({
       rectEpoch += 1;
       if (activeTabRef.current === 'lander' || isLowEndActive()) return;
       if (
-        isGlobalScrollingRef.current ||
         document.documentElement.hasAttribute('data-cards-dragging') ||
         windowBlurPhaseRef.current !== 'idle'
       ) {
@@ -904,11 +890,7 @@ export function usePointerSpotlightEngine({
         };
       }
       const refreshUnderPointer = () => {
-        if (
-          isGlobalScrollingRef.current ||
-          windowBlurPhaseRef.current === 'out' ||
-          windowBlurPhaseRef.current === 'hold'
-        ) {
+        if (windowBlurPhaseRef.current === 'out' || windowBlurPhaseRef.current === 'hold') {
           return;
         }
         const pos = lastPointerPosRef.current;
@@ -996,33 +978,35 @@ export function usePointerSpotlightEngine({
       });
     };
 
+    const scheduleScrollPointerTrack = () => {
+      if (subcardScrollRafRef.current !== null) return;
+      subcardScrollRafRef.current = requestAnimationFrame(() => {
+        subcardScrollRafRef.current = null;
+        if (
+          activeTabRef.current === 'lander' ||
+          isLowEndActive() ||
+          document.documentElement.hasAttribute('data-cards-dragging') ||
+          windowBlurPhaseRef.current !== 'idle'
+        ) {
+          return;
+        }
+        const pos = lastPointerPosRef.current;
+        if (!pos) return;
+        const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
+        if (hitEl) {
+          pos.target = hitEl;
+          updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, true);
+        }
+      });
+    };
+
     const handleScrollGlow = (e: Event) => {
       if (activeTabRef.current === 'lander' || isLowEndActive()) return;
 
       // Scrolling inside subcards/cards keeps hover glow visible and actively tracking the cursor
       if (isSubcardScrollTarget(e.target) && !isGlobalScrollingRef.current) {
         rectEpoch += 1;
-        if (subcardScrollRafRef.current === null) {
-          subcardScrollRafRef.current = requestAnimationFrame(() => {
-            subcardScrollRafRef.current = null;
-            if (
-              isGlobalScrollingRef.current ||
-              activeTabRef.current === 'lander' ||
-              isLowEndActive() ||
-              document.documentElement.hasAttribute('data-cards-dragging') ||
-              windowBlurPhaseRef.current !== 'idle'
-            ) {
-              return;
-            }
-            const pos = lastPointerPosRef.current;
-            if (!pos) return;
-            const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
-            if (hitEl) {
-              pos.target = hitEl;
-              updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, true);
-            }
-          });
-        }
+        scheduleScrollPointerTrack();
         return;
       }
 
@@ -1031,11 +1015,12 @@ export function usePointerSpotlightEngine({
         scrollRestoreTimerRef.current = null;
       }
       document.documentElement.removeAttribute('data-aether-scroll-restoring');
+      rectEpoch += 1;
       if (!isGlobalScrollingRef.current) {
         isGlobalScrollingRef.current = true;
-        rectEpoch += 1;
         document.documentElement.setAttribute('data-aether-scrolling', 'true');
       }
+      scheduleScrollPointerTrack();
       if (scrollFadeTimerRef.current !== null) {
         clearTimeout(scrollFadeTimerRef.current);
       }
