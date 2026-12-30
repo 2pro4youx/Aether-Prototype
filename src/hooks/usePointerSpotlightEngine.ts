@@ -55,6 +55,7 @@ export function usePointerSpotlightEngine({
   const wasHoldTriggeredRef = useRef(false);
   const leftClickHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollGlowRafRef = useRef<number | null>(null);
+  const subcardScrollRafRef = useRef<number | null>(null);
   const scrollFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRestoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isGlobalScrollingRef = useRef(false);
@@ -950,6 +951,27 @@ export function usePointerSpotlightEngine({
       }
     };
 
+    const isSubcardScrollTarget = (target: EventTarget | null): target is HTMLElement => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (
+        target === document.documentElement ||
+        target === document.body ||
+        target.matches(
+          '[data-eclipse-scroll="true"], .eclipse-scroll-surface, .onenote-scroll-stage, .gemini-chat-canvas'
+        )
+      ) {
+        return false;
+      }
+      return Boolean(
+        target.closest(
+          '[data-dashboard-card], [data-dashboard-scroll="true"], [data-card-scroll-area="true"], .workspace-studio-panel, .notebook-deck-panel, .creation-frost-panel, .liquid-glass, .liquid-glass-tile'
+        ) ||
+          target.querySelector(
+            '.liquid-glass-tile, .workspace-studio-subcard, .creator-studio-tile, .onenote-page-tile, .onenote-section-tile, .gemini-chat-tile'
+          )
+      );
+    };
+
     const finishGlobalScrollFade = () => {
       scrollFadeTimerRef.current = null;
       if (!isGlobalScrollingRef.current) return;
@@ -970,12 +992,40 @@ export function usePointerSpotlightEngine({
         scrollRestoreTimerRef.current = setTimeout(() => {
           scrollRestoreTimerRef.current = null;
           document.documentElement.removeAttribute('data-aether-scroll-restoring');
-        }, 1060);
+        }, 850);
       });
     };
 
-    const handleScrollGlow = () => {
+    const handleScrollGlow = (e: Event) => {
       if (activeTabRef.current === 'lander' || isLowEndActive()) return;
+
+      // Scrolling inside subcards/cards keeps hover glow visible and actively tracking the cursor
+      if (isSubcardScrollTarget(e.target) && !isGlobalScrollingRef.current) {
+        rectEpoch += 1;
+        if (subcardScrollRafRef.current === null) {
+          subcardScrollRafRef.current = requestAnimationFrame(() => {
+            subcardScrollRafRef.current = null;
+            if (
+              isGlobalScrollingRef.current ||
+              activeTabRef.current === 'lander' ||
+              isLowEndActive() ||
+              document.documentElement.hasAttribute('data-cards-dragging') ||
+              windowBlurPhaseRef.current !== 'idle'
+            ) {
+              return;
+            }
+            const pos = lastPointerPosRef.current;
+            if (!pos) return;
+            const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
+            if (hitEl) {
+              pos.target = hitEl;
+              updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, true);
+            }
+          });
+        }
+        return;
+      }
+
       if (scrollRestoreTimerRef.current !== null) {
         clearTimeout(scrollRestoreTimerRef.current);
         scrollRestoreTimerRef.current = null;
@@ -989,7 +1039,7 @@ export function usePointerSpotlightEngine({
       if (scrollFadeTimerRef.current !== null) {
         clearTimeout(scrollFadeTimerRef.current);
       }
-      scrollFadeTimerRef.current = setTimeout(finishGlobalScrollFade, 260);
+      scrollFadeTimerRef.current = setTimeout(finishGlobalScrollFade, 210);
     };
 
     const handlePointerUp = (e: MouseEvent | PointerEvent) => {
@@ -1163,6 +1213,10 @@ export function usePointerSpotlightEngine({
           cancelAnimationFrame(scrollGlowRafRef.current);
           scrollGlowRafRef.current = null;
         }
+        if (subcardScrollRafRef.current) {
+          cancelAnimationFrame(subcardScrollRafRef.current);
+          subcardScrollRafRef.current = null;
+        }
         detachSpotlightListeners();
       } else {
         attachSpotlightListeners();
@@ -1186,6 +1240,7 @@ export function usePointerSpotlightEngine({
       if (hudRafRef.current) cancelAnimationFrame(hudRafRef.current);
       if (leftClickHoldTimerRef.current) clearTimeout(leftClickHoldTimerRef.current);
       if (scrollGlowRafRef.current) cancelAnimationFrame(scrollGlowRafRef.current);
+      if (subcardScrollRafRef.current) cancelAnimationFrame(subcardScrollRafRef.current);
       if (scrollFadeTimerRef.current) {
         clearTimeout(scrollFadeTimerRef.current);
         scrollFadeTimerRef.current = null;

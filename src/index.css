@@ -534,7 +534,7 @@ html[data-eclipse-scrolling="true"] .eclipse-chat-window::after,
 html[data-eclipse-scrolling="true"] .eclipse-chat-window:hover::after,
 html[data-eclipse-scrolling="true"] .eclipse-spotlight-orb {
   opacity: 0 !important;
-  transition: opacity 0.85s cubic-bezier(0.45, 0, 0.55, 1) !important;
+  transition: opacity 0.68s cubic-bezier(0.45, 0, 0.55, 1) !important;
 }
 
 /* Slowly and smoothly fade hover glows back in after scrolling settles without slowing normal hover tracking */
@@ -564,7 +564,7 @@ html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"
 html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window::after,
 html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window:hover::after,
 html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-spotlight-orb {
-  transition: opacity 1s cubic-bezier(0.45, 0, 0.55, 1) !important;
+  transition: opacity 0.8s cubic-bezier(0.45, 0, 0.55, 1) !important;
 }
 
 /* Rounded-full & Nav Capsule Edge Smoothing + Deep Frosted Glass Header Pill */

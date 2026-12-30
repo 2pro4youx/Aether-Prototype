@@ -2496,7 +2496,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             scrollRestoreTimer = null;
             chatScrollNode.removeAttribute('data-eclipse-scroll-restoring');
             document.documentElement.removeAttribute('data-eclipse-scroll-restoring');
-          }, 1060);
+          }, 850);
         }
         chatScrollNode.removeAttribute('data-eclipse-scrolling');
         document.documentElement.removeAttribute('data-eclipse-scrolling');
@@ -2521,7 +2521,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (scrollIdleTimer !== null) {
         window.clearTimeout(scrollIdleTimer);
       }
-      scrollIdleTimer = window.setTimeout(() => clearActiveScrollMark(false), 220);
+      scrollIdleTimer = window.setTimeout(() => clearActiveScrollMark(false), 175);
     };
 
     const recordScroll = (scrollTopVal: number, forcePersist: boolean, fromScrollTick = false) => {
