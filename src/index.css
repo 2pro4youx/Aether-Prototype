@@ -3329,20 +3329,82 @@ html:not(.lenis) {
 .dark .eclipse-spotlight-orb[data-orb-active="true"] {
   opacity: min(0.48, calc(var(--base-glow-spotlight, 0.32) * var(--glow-opacity-multiplier, 0.95) * 1.42));
 }
+/* During active popup/disappear or mode-resize animations, suspend per-frame backdrop-filter readbacks
+   so scale/opacity/width/height springs run on the GPU compositor at 60-120fps across Dashboard, Studio, and Aether-Note. */
+.floating-gemini-tile[data-motion-animating="true"],
+.floating-gemini-tile[data-size-animating="true"],
+.eclipse-motion-surface[data-motion-animating="true"],
+.eclipse-motion-surface[data-size-animating="true"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  contain: layout style paint !important;
+  will-change: transform, opacity;
+  transition: none !important;
+}
+.floating-gemini-tile[data-motion-animating="true"],
+.floating-gemini-tile[data-size-animating="true"],
+.eclipse-chat-window[data-motion-animating="true"].acrylic-glass-panel,
+.eclipse-chat-window[data-size-animating="true"].acrylic-glass-panel,
+.floating-gemini-tile.acrylic-glass-panel-minimized[data-motion-animating="true"],
+.eclipse-motion-surface.liquid-glass[data-motion-animating="true"]:not(.eclipse-chat-window) {
+  background: linear-gradient(
+    180deg,
+    rgba(248, 250, 252, 0.94) 0%,
+    rgba(241, 245, 249, 0.90) 55%,
+    rgba(248, 250, 252, 0.94) 100%
+  ) !important;
+}
+.dark .floating-gemini-tile[data-motion-animating="true"],
+.dark .floating-gemini-tile[data-size-animating="true"],
+.dark .eclipse-chat-window[data-motion-animating="true"].acrylic-glass-panel,
+.dark .eclipse-chat-window[data-size-animating="true"].acrylic-glass-panel,
+.dark .floating-gemini-tile.acrylic-glass-panel-minimized[data-motion-animating="true"],
+.dark .eclipse-motion-surface.liquid-glass[data-motion-animating="true"]:not(.eclipse-chat-window) {
+  background: linear-gradient(
+    180deg,
+    rgba(19, 28, 52, 0.92) 0%,
+    rgba(10, 15, 32, 0.90) 55%,
+    rgba(15, 22, 42, 0.93) 100%
+  ) !important;
+}
+.floating-gemini-tile[data-size-animating="true"]::before,
+.floating-gemini-tile[data-size-animating="true"]::after,
+.floating-gemini-tile[data-motion-animating="true"]::before,
+.floating-gemini-tile[data-motion-animating="true"]::after,
+.eclipse-motion-surface[data-motion-animating="true"]::before,
+.eclipse-motion-surface[data-motion-animating="true"]::after,
+.eclipse-motion-surface[data-motion-animating="true"] .liquidglass,
+.eclipse-chat-window[data-size-animating="true"] .liquidglass {
+  opacity: 0 !important;
+  transition: none !important;
+}
+.eclipse-chat-window[data-motion-animating="true"] .eclipse-spotlight-orb,
 .eclipse-chat-window[data-size-animating="true"] .eclipse-spotlight-orb {
   opacity: 0 !important;
   transition: none !important;
 }
-.eclipse-chat-window[data-size-animating="true"],
-.eclipse-chat-window[data-size-animating="true"].acrylic-glass-panel {
-  transition: none !important;
-  contain: layout style paint !important;
-}
 .eclipse-chat-window[data-size-animating="true"] .gemini-prompt-dock {
   transition: none !important;
 }
+.eclipse-chat-window[data-motion-animating="true"] .eclipse-scroll-surface,
 .eclipse-chat-window[data-size-animating="true"] .eclipse-scroll-surface {
   pointer-events: none;
+}
+
+/* CSS-driven wide message layout prevents full thread React re-renders during horizontal <-> vertical switches */
+.eclipse-message-bubble {
+  max-width: 88%;
+  padding: 0.875rem;
+}
+.eclipse-chat-window[data-wide-layout="true"] .eclipse-message-bubble {
+  max-width: 92%;
+  padding: 1rem;
+}
+.eclipse-reply-label {
+  display: none;
+}
+.eclipse-chat-window[data-wide-layout="true"] .eclipse-reply-label {
+  display: inline;
 }
 
 /* Dedicated GPU-composited scroll layer for Eclipse Agent (no ancestor mask-image flattening) */
@@ -4245,6 +4307,8 @@ html:not(.lenis) {
 
 [data-dock-animating="true"] * {
   transition: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 @media (max-width: 767px) {

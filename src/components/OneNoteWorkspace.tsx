@@ -240,6 +240,9 @@ function flushBatchedTextareaSyncs() {
 }
 
 function scheduleBatchedTextareaSync(el: HTMLTextAreaElement) {
+  if (!el.isConnected || el.closest('.hyprland-dormant, [aria-hidden="true"], [data-dock-animating="true"]')) {
+    return;
+  }
   queuedBatchTextareas.add(el);
   if (!batchedTextareaRafId && typeof requestAnimationFrame !== 'undefined') {
     batchedTextareaRafId = requestAnimationFrame(() => {
@@ -297,6 +300,7 @@ const AutoExpandingTextarea: React.FC<{
     const el = ref.current;
     if (!el || !el.isConnected) return;
     if (el.offsetWidth === 0 && el.offsetHeight === 0) return;
+    if (el.closest('.hyprland-dormant, [data-dock-animating="true"]')) return;
     observedTextareaWidths.set(el, el.clientWidth);
     const isFocused = document.activeElement === el;
     const prevStart = isFocused ? el.selectionStart : null;
@@ -398,7 +402,7 @@ const AutoExpandingTextarea: React.FC<{
       const prevW = observedTextareaWidths.get(el) ?? 0;
       if (Math.abs(nextW - prevW) > 1) {
         observedTextareaWidths.set(el, nextW);
-        if (el.closest('[data-dock-animating="true"]')) return;
+        if (el.closest('.hyprland-dormant, [aria-hidden="true"], [data-dock-animating="true"]')) return;
         scheduleBatchedTextareaSync(el);
       }
     });
@@ -5343,7 +5347,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
           isNewlyAdded &&
           !isWorkspaceEntering &&
           !document.documentElement.hasAttribute('data-low-end-mode')
-            ? { opacity: 0, y: 8, scale: 0.98, filter: 'blur(2.5px)' }
+            ? { opacity: 0, y: 8, scale: 0.985 }
             : isNewlyAdded && !isWorkspaceEntering
             ? { opacity: 0 }
             : false
@@ -5352,7 +5356,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
           isNewlyAdded &&
           !isWorkspaceEntering &&
           !document.documentElement.hasAttribute('data-low-end-mode')
-            ? { opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', transitionEnd: { filter: 'none', transform: 'none' } }
+            ? { opacity: 1, y: 0, scale: 1, transitionEnd: { transform: 'none' } }
             : isNewlyAdded && !isWorkspaceEntering
             ? { opacity: 1 }
             : undefined
@@ -9461,15 +9465,23 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
     };
 
-    // Sample exact damped spring ODE (stiffness: 250, damping: 29, mass: 0.82) into compositor keyframes
+    let deferredDockTextareaRaf: number | null = null;
+    const cancelDeferredDockTextareas = () => {
+      if (deferredDockTextareaRaf !== null) {
+        cancelAnimationFrame(deferredDockTextareaRaf);
+        deferredDockTextareaRaf = null;
+      }
+    };
+
+    // Sample exact damped spring ODE (stiffness: 360, damping: 34, mass: 0.68) matching Eclipse's mode glide
     const buildCompositorSpringKeyframes = (startDx: number, durationMs: number): Keyframe[] => {
-      const steps = 32;
+      const steps = 28;
       const dt = 0.001;
       const totalSec = durationMs / 1000;
       const stepSec = totalSec / steps;
-      const k = 250;
-      const c = 29;
-      const m = 0.82;
+      const k = 360;
+      const c = 34;
+      const m = 0.68;
       let pos = startDx;
       let vel = 0;
       const frames: Keyframe[] = [{ transform: `translate3d(${startDx.toFixed(2)}px, 0, 0)` }];
@@ -9512,6 +9524,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
 
     const handleBeforeDock = () => {
+      cancelDeferredDockTextareas();
       const inner = contentInnerRef.current;
       const scroller = contentScrollRef.current;
       const col = getColumnEl();
@@ -9535,6 +9548,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
 
     const handleAfterDock = () => {
+      cancelDeferredDockTextareas();
       const inner = contentInnerRef.current;
       const scroller = contentScrollRef.current;
       const col = getColumnEl();
@@ -9560,13 +9574,36 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       // Synchronously clear transform in-place before measuring true target layout coordinates
       setColShiftX(col, 0, false);
 
-      // Flush queued textarea height syncs in ONE batch before measuring anchor & target bounds
-      // if the responsive column width changed, eliminating frame-1 ResizeObserver stutter.
+      // Flush near-viewport textareas synchronously on frame 1 so scroll anchor & visible wraps stay crisp,
+      // and defer offscreen textareas to RAF after docking starts so frame 1 launches in <2ms.
       const colWidthAfter = col.offsetWidth;
       if (Math.abs(colWidthAfter - beforeWidth) > 1) {
         const textareas = Array.from(col.querySelectorAll<HTMLTextAreaElement>('textarea'));
         if (textareas.length > 0) {
-          runBatchedTextareaPass(textareas);
+          const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+          const visibleTextareas: HTMLTextAreaElement[] = [];
+          const offscreenTextareas: HTMLTextAreaElement[] = [];
+          for (let i = 0; i < textareas.length; i++) {
+            const ta = textareas[i];
+            const tr = ta.getBoundingClientRect();
+            if (tr.bottom >= -260 && tr.top <= vh + 260) {
+              visibleTextareas.push(ta);
+            } else {
+              offscreenTextareas.push(ta);
+            }
+          }
+          if (visibleTextareas.length > 0) {
+            runBatchedTextareaPass(visibleTextareas);
+          }
+          if (offscreenTextareas.length > 0) {
+            deferredDockTextareaRaf = requestAnimationFrame(() => {
+              deferredDockTextareaRaf = requestAnimationFrame(() => {
+                deferredDockTextareaRaf = null;
+                runBatchedTextareaPass(offscreenTextareas);
+                contentLenisRef.current?.resize();
+              });
+            });
+          }
         }
         queuedBatchTextareas.clear();
         if (batchedTextareaRafId) {
@@ -9628,7 +9665,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         col.dataset.dockAnimating = 'true';
         col.style.transform = '';
         dockShiftXRef.current = 0;
-        const duration = isLowEnd ? 240 : 400;
+        const duration = isLowEnd ? 220 : 280;
         const keyframes = isLowEnd
           ? [{ transform: `translate3d(${dx.toFixed(2)}px, 0, 0)` }, { transform: 'translate3d(0px, 0, 0)' }]
           : buildCompositorSpringKeyframes(dx, duration);
@@ -9658,14 +9695,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       setColShiftX(col, dx, true);
       const controls = animate(dx, 0, {
         ...(isLowEnd
-          ? { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const }
+          ? { duration: 0.22, ease: [0.22, 1, 0.36, 1] as const }
           : {
               type: 'spring' as const,
-              stiffness: 250,
-              damping: 29,
-              mass: 0.82,
-              restDelta: 0.05,
-              restSpeed: 0.05,
+              stiffness: 360,
+              damping: 34,
+              mass: 0.68,
+              restDelta: 0.5,
+              restSpeed: 2,
             }),
         onUpdate: (latest) => {
           setColShiftX(col, latest, true);
@@ -9684,6 +9721,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     window.addEventListener('aether-eclip5e-before-dock', handleBeforeDock);
     window.addEventListener('aether-eclip5e-after-dock', handleAfterDock);
     return () => {
+      cancelDeferredDockTextareas();
       window.removeEventListener('aether-eclip5e-before-dock', handleBeforeDock);
       window.removeEventListener('aether-eclip5e-after-dock', handleAfterDock);
       stopActiveDockAnim();
@@ -15879,14 +15917,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                               animate={
                                 (lastTransition === 'section' || lastTransition === 'notebook') &&
                                 canvasPhase === 'out'
-                                  ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.985 }
+                                  ? { opacity: 0, y: -4, scale: 0.985 }
                                   : (lastTransition === 'section' || lastTransition === 'notebook') &&
                                     canvasPhase === 'hold'
-                                  ? { opacity: 0, filter: 'blur(7px)', y: 5, scale: 0.985 }
+                                  ? { opacity: 0, y: 5, scale: 0.985 }
                                   : (lastTransition === 'section' || lastTransition === 'notebook') &&
                                     canvasPhase === 'in'
-                                  ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
-                                  : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+                                  ? { opacity: 1, y: 0, scale: 1 }
+                                  : { opacity: 1, y: 0, scale: 1 }
                               }
                               transition={
                                 canvasPhase === 'hold' ||
@@ -15913,7 +15951,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                 willChange:
                                   (lastTransition === 'section' || lastTransition === 'notebook') &&
                                   canvasPhase !== 'idle'
-                                    ? 'opacity, filter, transform'
+                                    ? 'opacity, transform'
                                     : 'auto',
                               }}
                             >
@@ -16200,14 +16238,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     animate={
                       (lastTransition === 'section' || lastTransition === 'notebook') &&
                       canvasPhase === 'out'
-                        ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.96 }
+                        ? { opacity: 0, y: -4, scale: 0.96 }
                         : (lastTransition === 'section' || lastTransition === 'notebook') &&
                           canvasPhase === 'hold'
-                        ? { opacity: 0, filter: 'blur(7px)', y: 5, scale: 0.96 }
+                        ? { opacity: 0, y: 5, scale: 0.96 }
                         : (lastTransition === 'section' || lastTransition === 'notebook') &&
                           canvasPhase === 'in'
-                        ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
-                        : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+                        ? { opacity: 1, y: 0, scale: 1 }
+                        : { opacity: 1, y: 0, scale: 1 }
                     }
                     transition={
                       canvasPhase === 'hold' ||
@@ -16234,7 +16272,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       willChange:
                         (lastTransition === 'section' || lastTransition === 'notebook') &&
                         canvasPhase !== 'idle'
-                          ? 'opacity, filter, transform'
+                          ? 'opacity, transform'
                           : 'auto',
                     }}
                     className="flex-1 w-full min-h-0 flex flex-col"
@@ -16537,14 +16575,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                         animate={
                           (lastTransition === 'section' || lastTransition === 'notebook') &&
                           canvasPhase === 'out'
-                            ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.985 }
+                            ? { opacity: 0, y: -4, scale: 0.985 }
                             : (lastTransition === 'section' || lastTransition === 'notebook') &&
                               canvasPhase === 'hold'
-                            ? { opacity: 0, filter: 'blur(7px)', y: 5, scale: 0.985 }
+                            ? { opacity: 0, y: 5, scale: 0.985 }
                             : (lastTransition === 'section' || lastTransition === 'notebook') &&
                               canvasPhase === 'in'
-                            ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
-                            : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+                            ? { opacity: 1, y: 0, scale: 1 }
+                            : { opacity: 1, y: 0, scale: 1 }
                         }
                         transition={
                           canvasPhase === 'hold' ||
@@ -16571,7 +16609,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                           willChange:
                             (lastTransition === 'section' || lastTransition === 'notebook') &&
                             canvasPhase !== 'idle'
-                              ? 'opacity, filter, transform'
+                              ? 'opacity, transform'
                               : 'auto',
                         }}
                       >
@@ -17381,12 +17419,12 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 initial={false}
                 animate={
                   canvasPhase === 'out'
-                    ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.994 }
+                    ? { opacity: 0, y: -4, scale: 0.994 }
                     : canvasPhase === 'hold'
-                    ? { opacity: 0, filter: 'blur(7px)', y: 6, scale: 0.994 }
+                    ? { opacity: 0, y: 6, scale: 0.994 }
                     : canvasPhase === 'in'
-                    ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
-                    : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+                    ? { opacity: 1, y: 0, scale: 1 }
+                    : { opacity: 1, y: 0, scale: 1 }
                 }
                 transition={
                   canvasPhase === 'hold' || canvasPhase === 'idle'
@@ -17417,15 +17455,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 }
                 style={{
                   transformOrigin: 'center top',
-                  willChange: canvasPhase === 'idle' ? 'auto' : 'opacity, filter, transform',
+                  willChange: canvasPhase === 'idle' ? 'auto' : 'opacity, transform',
                   pointerEvents:
                     canvasPhase === 'out' || canvasPhase === 'hold' ? 'none' : 'auto',
                 }}
                 className="w-full h-full"
               >
-              <motion.div
+              <div
                 ref={contentScrollRef}
-                layoutScroll
                 data-onenote-canvas="true"
                 data-onenote-read-mode={isReadMode ? 'true' : undefined}
                 className="w-full h-full overflow-y-auto overflow-x-hidden [scroll-behavior:auto] overscroll-contain onenote-editor-canvas onenote-scroll-stage"
@@ -17730,7 +17767,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               </div>
               );
               })()}
-              </motion.div>
+              </div>
               </motion.div>
 
               {/* Active Highlighter Pen Floating Indicator Pill */}

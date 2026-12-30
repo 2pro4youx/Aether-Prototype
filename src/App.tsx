@@ -686,6 +686,16 @@ export default function App() {
   const [isOneNoteOpen, setIsOneNoteOpen] = useState(false);
   const [isGeminiWorkspaceOpen, setIsGeminiWorkspaceOpen] = useState(false);
   const [isMobileEclipseOpen, setIsMobileEclipseOpen] = useState(false);
+  const isGeminiWorkspaceOpenRef = useRef(isGeminiWorkspaceOpen);
+  isGeminiWorkspaceOpenRef.current = isGeminiWorkspaceOpen;
+  const handleEclipseOpenChange = useCallback((open: boolean) => {
+    const isViewportDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+    if (isViewportDesktop && !isGeminiWorkspaceOpenRef.current) {
+      setIsMobileEclipseOpen((prev) => (prev ? false : prev));
+      return;
+    }
+    setIsMobileEclipseOpen(open);
+  }, []);
   const handleOpenEclipseFromHeader = useCallback(() => {
     setIsMobileEclipseOpen(true);
     window.dispatchEvent(new CustomEvent(OPEN_ECLIPSE_ASSISTANT_EVENT));
@@ -13909,7 +13919,7 @@ export default function App() {
               settingsHiddenOnMobile={
                 activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen
               }
-              onOpenChange={setIsMobileEclipseOpen}
+              onOpenChange={handleEclipseOpenChange}
               messages={activeFloatingChatMessages}
               onUpdateMessages={handleUpdateActiveFloatingMessages}
               userName={activeUserName}
