@@ -1,6 +1,18 @@
 import React, { useRef, useState, useMemo, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Copy, Check, Code2, Play, Square, Terminal, Sparkles, X, Loader2 } from 'lucide-react';
+import {
+  Copy,
+  Check,
+  Code2,
+  Play,
+  Square,
+  Terminal,
+  Sparkles,
+  X,
+  Loader2,
+  CornerDownLeft,
+  Trash2,
+} from 'lucide-react';
 import { SUPPORTED_LANGUAGES, getLanguageTheme } from './languageThemes';
 import { detectCodeLanguage, runCodeSnippet, codeNeedsStdin, CodeRunResult } from './codeRunner';
 
@@ -477,28 +489,154 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
 }
 
 // ============================================================================
-// Natural Coding Indent on Tab, Shift+Tab, and Smart Enter
+// VS Code 4-Space Indentation & Language-Aware Bracket/Quote/Tag Completion
 // ============================================================================
-export function handleCodeIndentKeyDown(
+export const VS_CODE_TAB_SIZE = 4;
+const VS_CODE_INDENT = '    ';
+
+interface AutoCloseLangConfig {
+  pairs: Record<string, string>;
+  tripleQuotes?: boolean;
+  includeAngle?: boolean;
+  htmlTags?: boolean;
+  rustLifetimes?: boolean;
+}
+
+const HTML_VOID_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+
+function normalizeAutoCompleteLang(language: string): string {
+  const lower = (language || 'python').toLowerCase().trim();
+  if (lower === 'py') return 'python';
+  if (lower === 'js' || lower === 'jsx') return 'javascript';
+  if (lower === 'ts' || lower === 'tsx') return 'typescript';
+  if (lower === 'c++' || lower === 'cc' || lower === 'cxx') return 'cpp';
+  if (lower === 'sh' || lower === 'shell' || lower === 'zsh') return 'bash';
+  if (lower === 'sqlite') return 'sql';
+  if (lower === 'md') return 'markdown';
+  return lower;
+}
+
+function getAutoCloseLangConfig(language: string): AutoCloseLangConfig {
+  const lang = normalizeAutoCompleteLang(language);
+  if (lang === 'plaintext' || lang === 'text' || lang === 'txt') {
+    return { pairs: {} };
+  }
+  if (lang === 'json') {
+    return {
+      pairs: { '{': '}', '[': ']', '"': '"' },
+    };
+  }
+  if (lang === 'sql') {
+    return {
+      pairs: { '(': ')', '"': '"', "'": "'", '`': '`' },
+    };
+  }
+  if (lang === 'css') {
+    return {
+      pairs: { '{': '}', '[': ']', '(': ')', '"': '"', "'": "'" },
+    };
+  }
+  if (lang === 'html') {
+    return {
+      pairs: { '{': '}', '[': ']', '(': ')', '"': '"', "'": "'" },
+      htmlTags: true,
+    };
+  }
+  if (lang === 'c' || lang === 'cpp' || lang === 'cuda') {
+    return {
+      pairs: { '{': '}', '[': ']', '(': ')', '"': '"', "'": "'" },
+      includeAngle: true,
+    };
+  }
+  if (lang === 'rust') {
+    return {
+      pairs: { '{': '}', '[': ']', '(': ')', '"': '"', "'": "'" },
+      rustLifetimes: true,
+    };
+  }
+  if (lang === 'python') {
+    return {
+      pairs: { '{': '}', '[': ']', '(': ')', '"': '"', "'": "'" },
+      tripleQuotes: true,
+    };
+  }
+  // JavaScript, TypeScript, Go, Bash, Markdown, and other supported languages
+  return {
+    pairs: { '{': '}', '[': ']', '(': ')', '"': '"', "'": "'", '`': '`' },
+  };
+}
+
+function isEscapedChar(text: string, indexBeforeCaret: number): boolean {
+  let backslashes = 0;
+  let i = indexBeforeCaret;
+  while (i >= 0 && text[i] === '\\') {
+    backslashes += 1;
+    i -= 1;
+  }
+  return backslashes % 2 === 1;
+}
+
+function isInsideLineComment(lineBefore: string, lang: string): boolean {
+  // Lightweight check for //, #, or -- comment starts outside of strings
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  for (let i = 0; i < lineBefore.length; i += 1) {
+    const ch = lineBefore[i];
+    const prev = i > 0 ? lineBefore[i - 1] : '';
+    const next = i + 1 < lineBefore.length ? lineBefore[i + 1] : '';
+    if (prev === '\\' && !isEscapedChar(lineBefore, i - 2)) continue;
+    if (!inDouble && !inBacktick && ch === "'") inSingle = !inSingle;
+    else if (!inSingle && !inBacktick && ch === '"') inDouble = !inDouble;
+    else if (!inSingle && !inDouble && ch === '`') inBacktick = !inBacktick;
+    else if (!inSingle && !inDouble && !inBacktick) {
+      if (ch === '/' && next === '/') return true;
+      if (ch === '#' && (lang === 'python' || lang === 'bash' || lang === 'markdown')) return true;
+      if (ch === '-' && next === '-' && lang === 'sql') return true;
+    }
+  }
+  return false;
+}
+
+export interface CodeEditOutcome {
+  handled: boolean;
+  nextValue?: string;
+  selectionStart?: number;
+  selectionEnd?: number;
+}
+
+export function computeCodeEditorKeyOutcome(
   e: React.KeyboardEvent<HTMLTextAreaElement>,
   value: string,
-  onChange: (newValue: string) => void,
   language: string = 'python'
-): boolean {
-  if (e.nativeEvent.isComposing) return false;
+): CodeEditOutcome {
+  if (e.nativeEvent.isComposing) return { handled: false };
+
   const textarea = e.currentTarget;
   const { selectionStart, selectionEnd } = textarea;
-  const isPython = language.toLowerCase() === 'python' || language.toLowerCase() === 'py';
-  const indentSize = isPython ? 4 : 2;
-  const indent = ' '.repeat(indentSize);
-  const outdentRegex = new RegExp(`^ {1,${indentSize}}`);
+  const lang = normalizeAutoCompleteLang(language);
+  const cfg = getAutoCloseLangConfig(lang);
+  const indentSize = VS_CODE_TAB_SIZE;
+  const indent = VS_CODE_INDENT;
+  const outdentRegex = new RegExp(`^(?:\\t| {1,${indentSize}})`);
 
-  // 1. TAB or SHIFT+TAB (Natural Indentation)
-  if (e.key === 'Tab') {
-    e.preventDefault();
-    e.stopPropagation();
-
-    // Multi-line selection indent/outdent
+  // 1. TAB or SHIFT+TAB (VS Code 4-space indentation)
+  if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (selectionStart !== selectionEnd) {
       const effectiveEnd =
         selectionEnd > selectionStart && value[selectionEnd - 1] === '\n'
@@ -512,14 +650,10 @@ export function handleCodeIndentKeyDown(
       const lines = selectedBlock.split('\n');
 
       if (e.shiftKey) {
-        // Shift+Tab: Outdent lines
         let removedFirstLine = 0;
         let totalRemoved = 0;
         const outdentedLines = lines.map((line, idx) => {
-          let match = line.match(outdentRegex);
-          if (!match && line.startsWith('\t')) {
-            match = ['\t'];
-          }
+          const match = line.match(outdentRegex);
           if (match) {
             const count = match[0].length;
             totalRemoved += count;
@@ -530,120 +664,320 @@ export function handleCodeIndentKeyDown(
         });
 
         const newBlock = outdentedLines.join('\n');
-        const newValue =
+        const nextValue =
           value.substring(0, firstLineStart) + newBlock + value.substring(lastLineEnd);
-        onChange(newValue);
-
-        requestAnimationFrame(() => {
-          textarea.setSelectionRange(
-            Math.max(firstLineStart, selectionStart - removedFirstLine),
-            Math.max(firstLineStart, selectionEnd - totalRemoved)
-          );
-        });
-      } else {
-        // Tab: Indent lines
-        const indentedLines = lines.map((line) => indent + line);
-        const newBlock = indentedLines.join('\n');
-        const addedTotal = indent.length * lines.length;
-        const newValue =
-          value.substring(0, firstLineStart) + newBlock + value.substring(lastLineEnd);
-        onChange(newValue);
-
-        requestAnimationFrame(() => {
-          textarea.setSelectionRange(
-            selectionStart + indent.length,
-            selectionEnd + addedTotal
-          );
-        });
+        return {
+          handled: true,
+          nextValue,
+          selectionStart: Math.max(firstLineStart, selectionStart - removedFirstLine),
+          selectionEnd: Math.max(firstLineStart, selectionEnd - totalRemoved),
+        };
       }
-    } else {
-      // Single cursor
-      if (e.shiftKey) {
-        // Shift+Tab: Outdent current line even when cursor is at column 0
-        const lineStart = value.lastIndexOf('\n', selectionStart - 1) + 1;
-        const lineEndIndex = value.indexOf('\n', lineStart);
-        const fullLine = value.substring(lineStart, lineEndIndex === -1 ? value.length : lineEndIndex);
-        let match = fullLine.match(outdentRegex);
-        if (!match && fullLine.startsWith('\t')) {
-          match = ['\t'];
-        }
-        if (match) {
-          const count = match[0].length;
-          const newValue =
-            value.substring(0, lineStart) + value.substring(lineStart + count);
-          onChange(newValue);
-          requestAnimationFrame(() => {
-            const newPos = Math.max(lineStart, selectionStart - count);
-            textarea.setSelectionRange(newPos, newPos);
-          });
-        }
-      } else {
-        // Tab: Insert natural spaces at cursor
-        const newValue =
-          value.substring(0, selectionStart) + indent + value.substring(selectionEnd);
-        onChange(newValue);
-        requestAnimationFrame(() => {
-          const newPos = selectionStart + indent.length;
-          textarea.setSelectionRange(newPos, newPos);
-        });
-      }
+
+      const indentedLines = lines.map((line) => indent + line);
+      const newBlock = indentedLines.join('\n');
+      const addedTotal = indent.length * lines.length;
+      const nextValue =
+        value.substring(0, firstLineStart) + newBlock + value.substring(lastLineEnd);
+      return {
+        handled: true,
+        nextValue,
+        selectionStart: selectionStart + indent.length,
+        selectionEnd: selectionEnd + addedTotal,
+      };
     }
-    return true;
+
+    if (e.shiftKey) {
+      const lineStart = value.lastIndexOf('\n', selectionStart - 1) + 1;
+      const lineEndIndex = value.indexOf('\n', lineStart);
+      const fullLine = value.substring(
+        lineStart,
+        lineEndIndex === -1 ? value.length : lineEndIndex
+      );
+      const match = fullLine.match(outdentRegex);
+      if (match) {
+        const count = match[0].length;
+        const nextValue = value.substring(0, lineStart) + value.substring(lineStart + count);
+        const newPos = Math.max(lineStart, selectionStart - count);
+        return { handled: true, nextValue, selectionStart: newPos, selectionEnd: newPos };
+      }
+      return { handled: true };
+    }
+
+    // Tab forward 4 spaces at cursor
+    const nextValue =
+      value.substring(0, selectionStart) + indent + value.substring(selectionEnd);
+    const newPos = selectionStart + indent.length;
+    return { handled: true, nextValue, selectionStart: newPos, selectionEnd: newPos };
   }
 
-  // 2. ENTER: Smart Auto-Indent (copies leading spaces, adds indent after ':' or '{')
-  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
-    e.preventDefault();
-    e.stopPropagation();
+  // 2. ENTER: VS Code bracket/tag 3-line split & 4-space smart auto-indent
+  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const lineStart = value.lastIndexOf('\n', selectionStart - 1) + 1;
-    const currentLine = value.substring(lineStart, selectionStart);
-    const indentMatch = currentLine.match(/^[ \t]*/);
-    let currentIndent = indentMatch ? indentMatch[0] : '';
+    const currentLineBefore = value.substring(lineStart, selectionStart);
+    const afterCaret = value.substring(selectionEnd);
+    const indentMatch = currentLineBefore.match(/^[ \t]*/);
+    const baseIndent = indentMatch ? indentMatch[0] : '';
 
-    const trimmed = currentLine.trimEnd();
-    const shouldAddExtraIndent =
-      trimmed.endsWith(':') ||
-      trimmed.endsWith('{') ||
-      trimmed.endsWith('[') ||
-      trimmed.endsWith('(');
-
-    if (shouldAddExtraIndent) {
-      currentIndent += indent;
+    // 2a. Check empty bracket pair across cursor: `{|}`, `[|]`, `(|)` (allowing inner horizontal spaces)
+    const openMatch = currentLineBefore.match(/([{(\[])[ \t]*$/);
+    const closeMatch = afterCaret.match(/^[ \t]*([}\])])/);
+    if (openMatch && closeMatch) {
+      const opener = openMatch[1];
+      const closer = closeMatch[1];
+      const matchingCloser: Record<string, string> = { '{': '}', '[': ']', '(': ')' };
+      if (matchingCloser[opener] === closer) {
+        const trimLeftEnd = selectionStart - (openMatch[0].length - 1);
+        const trimRightStart = selectionEnd + (closeMatch[0].length - 1);
+        const innerIndent = baseIndent + indent;
+        const inserted = `\n${innerIndent}\n${baseIndent}`;
+        const nextValue =
+          value.substring(0, trimLeftEnd) + inserted + value.substring(trimRightStart);
+        const newPos = trimLeftEnd + 1 + innerIndent.length;
+        return { handled: true, nextValue, selectionStart: newPos, selectionEnd: newPos };
+      }
     }
 
-    const insertion = '\n' + currentIndent;
-    const newValue =
-      value.substring(0, selectionStart) + insertion + value.substring(selectionEnd);
-    onChange(newValue);
+    // 2b. Check HTML tag split: `<div ...>|</div>`
+    if (cfg.htmlTags) {
+      const tagBefore = currentLineBefore.match(/<([a-zA-Z][\w:-]*)(?:\s[^>]*)?>$/);
+      const tagAfter = afterCaret.match(/^<\/([a-zA-Z][\w:-]*)>/);
+      if (tagBefore && tagAfter && tagBefore[1].toLowerCase() === tagAfter[1].toLowerCase()) {
+        const innerIndent = baseIndent + indent;
+        const inserted = `\n${innerIndent}\n${baseIndent}`;
+        const nextValue =
+          value.substring(0, selectionStart) + inserted + value.substring(selectionEnd);
+        const newPos = selectionStart + 1 + innerIndent.length;
+        return { handled: true, nextValue, selectionStart: newPos, selectionEnd: newPos };
+      }
+    }
 
-    requestAnimationFrame(() => {
-      const newPos = selectionStart + insertion.length;
-      textarea.setSelectionRange(newPos, newPos);
-    });
-    return true;
+    const trimmedBefore = currentLineBefore.trimEnd();
+    const isHtmlOpenLine =
+      cfg.htmlTags &&
+      /<([a-zA-Z][\w:-]*)(?:\s[^>/]*)?>$/.test(trimmedBefore) &&
+      !HTML_VOID_TAGS.has((trimmedBefore.match(/<([a-zA-Z][\w:-]*)(?:\s[^>/]*)?>$/)?.[1] || '').toLowerCase());
+
+    const shouldAddExtraIndent =
+      trimmedBefore.endsWith(':') ||
+      trimmedBefore.endsWith('{') ||
+      trimmedBefore.endsWith('[') ||
+      trimmedBefore.endsWith('(') ||
+      trimmedBefore.endsWith('=>') ||
+      isHtmlOpenLine;
+
+    const nextIndent = shouldAddExtraIndent ? baseIndent + indent : baseIndent;
+    const insertion = '\n' + nextIndent;
+    const nextValue =
+      value.substring(0, selectionStart) + insertion + value.substring(selectionEnd);
+    const newPos = selectionStart + insertion.length;
+    return { handled: true, nextValue, selectionStart: newPos, selectionEnd: newPos };
   }
 
-  // 3. BACKSPACE: Smart un-indent if cursor is surrounded only by indent spaces
-  if (e.key === 'Backspace' && selectionStart === selectionEnd && selectionStart > 0) {
+  // 3. BACKSPACE: Delete empty auto-closed pair OR outdent 4-space stop
+  if (
+    e.key === 'Backspace' &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    selectionStart === selectionEnd &&
+    selectionStart > 0
+  ) {
+    const prevChar = value[selectionStart - 1];
+    const nextChar = value[selectionStart] || '';
+
+    // 3a. Empty pair deletion (|), [|], {|}, "|", '|', `|`, <|>
+    if (
+      (cfg.pairs[prevChar] && cfg.pairs[prevChar] === nextChar) ||
+      (cfg.includeAngle && prevChar === '<' && nextChar === '>')
+    ) {
+      if (!isEscapedChar(value, selectionStart - 2)) {
+        const nextValue =
+          value.substring(0, selectionStart - 1) + value.substring(selectionStart + 1);
+        const newPos = selectionStart - 1;
+        return { handled: true, nextValue, selectionStart: newPos, selectionEnd: newPos };
+      }
+    }
+
+    // 3b. Leading spaces outdent to 4-space stop
     const lineStart = value.lastIndexOf('\n', selectionStart - 1) + 1;
     const textBefore = value.substring(lineStart, selectionStart);
     if (textBefore.length > 0 && /^ +$/.test(textBefore)) {
       const spacesToDelete =
         textBefore.length % indentSize === 0 ? indentSize : textBefore.length % indentSize;
-      e.preventDefault();
-      e.stopPropagation();
-      const newValue =
+      const nextValue =
         value.substring(0, selectionStart - spacesToDelete) + value.substring(selectionStart);
-      onChange(newValue);
-      requestAnimationFrame(() => {
-        const newPos = selectionStart - spacesToDelete;
-        textarea.setSelectionRange(newPos, newPos);
-      });
-      return true;
+      const newPos = selectionStart - spacesToDelete;
+      return { handled: true, nextValue, selectionStart: newPos, selectionEnd: newPos };
     }
   }
 
-  return false;
+  // 4. VS CODE AUTO-COMPLETION (Brackets, Quotes, Python Triple Quotes, #include <>, HTML Tags)
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+    const key = e.key;
+    const hasSelection = selectionStart !== selectionEnd;
+    const lineStart = value.lastIndexOf('\n', selectionStart - 1) + 1;
+    const lineBefore = value.substring(lineStart, selectionStart);
+    const prevChar = selectionStart > 0 ? value[selectionStart - 1] : '';
+    const nextChar = value[selectionStart] || '';
+
+    // 4a. Wrap selected text when typing an opening bracket or quote
+    if (hasSelection && cfg.pairs[key]) {
+      const closeChar = cfg.pairs[key];
+      const selectedText = value.substring(selectionStart, selectionEnd);
+      const nextValue =
+        value.substring(0, selectionStart) +
+        key +
+        selectedText +
+        closeChar +
+        value.substring(selectionEnd);
+      return {
+        handled: true,
+        nextValue,
+        selectionStart: selectionStart + 1,
+        selectionEnd: selectionEnd + 1,
+      };
+    }
+
+    if (!hasSelection) {
+      // 4b. Python triple-quote docstring expansion (`""` + `"` -> `"""|"""`)
+      if (
+        cfg.tripleQuotes &&
+        (key === '"' || key === "'") &&
+        lineBefore.endsWith(key + key) &&
+        !lineBefore.endsWith(key + key + key) &&
+        !isEscapedChar(value, selectionStart - 1)
+      ) {
+        const closingTriple = key.repeat(3);
+        const nextValue =
+          value.substring(0, selectionStart) +
+          key +
+          closingTriple +
+          value.substring(selectionEnd);
+        const newPos = selectionStart + 1;
+        return { handled: true, nextValue, selectionStart: newPos, selectionEnd: newPos };
+      }
+
+      // 4c. HTML auto-closing tag (`<div class="a"` + `>` -> `<div class="a">|</div>`)
+      if (cfg.htmlTags && key === '>' && !value.substring(selectionEnd).startsWith('</')) {
+        const openTagMatch = lineBefore.match(/<([a-zA-Z][\w:-]*)(?:\s[^<>]*?)?$/);
+        if (openTagMatch && !lineBefore.endsWith('/')) {
+          const tagName = openTagMatch[1];
+          if (!HTML_VOID_TAGS.has(tagName.toLowerCase())) {
+            const nextValue =
+              value.substring(0, selectionStart) +
+              `></${tagName}>` +
+              value.substring(selectionEnd);
+            const newPos = selectionStart + 1;
+            return { handled: true, nextValue, selectionStart: newPos, selectionEnd: newPos };
+          }
+        }
+      }
+
+      // 4d. Overtype (skip over existing closing bracket/quote/angle immediately at caret)
+      const allClosers = new Set(Object.values(cfg.pairs));
+      if (cfg.includeAngle) allClosers.add('>');
+      if (allClosers.has(key) && nextChar === key && !isEscapedChar(value, selectionStart - 1)) {
+        // For symmetric quotes, only skip if it is NOT immediately preceded by a different word char expecting an opening quote
+        const isQuote = key === '"' || key === "'" || key === '`';
+        if (!isQuote || prevChar === key || prevChar !== '') {
+          const newPos = selectionStart + 1;
+          return {
+            handled: true,
+            nextValue: value,
+            selectionStart: newPos,
+            selectionEnd: newPos,
+          };
+        }
+      }
+
+      // 4e. C/C++/CUDA `#include <header>` angle bracket auto-close
+      if (
+        cfg.includeAngle &&
+        key === '<' &&
+        /^\s*#\s*include\s+$/.test(lineBefore) &&
+        nextChar !== '>'
+      ) {
+        const nextValue =
+          value.substring(0, selectionStart) + '<>' + value.substring(selectionEnd);
+        const newPos = selectionStart + 1;
+        return { handled: true, nextValue, selectionStart: newPos, selectionEnd: newPos };
+      }
+
+      // 4f. Standard opening bracket or quote pair auto-close
+      if (cfg.pairs[key]) {
+        const closeChar = cfg.pairs[key];
+        const isQuote = key === '"' || key === "'" || key === '`';
+
+        // Never auto-close after an escape backslash or inside a line comment
+        if (isEscapedChar(value, selectionStart - 1) || isInsideLineComment(lineBefore, lang)) {
+          return { handled: false };
+        }
+
+        if (isQuote) {
+          // Do not auto-close contractions/identifiers (allow Python string prefixes f"", r"", b"", u"")
+          const pyPrefixMatch =
+            lang === 'python' && /(?:^|[^a-zA-Z0-9_])(?:[frbuFRBU]{1,2})$/.test(lineBefore);
+          if (/[a-zA-Z0-9_]/.test(prevChar) && !pyPrefixMatch) {
+            return { handled: false };
+          }
+          // In Rust, skip single-quote auto-close inside generic lifetime positions like `<'a>` or `&'a`
+          if (
+            cfg.rustLifetimes &&
+            key === "'" &&
+            (prevChar === '&' || prevChar === '<' || /<[^>\n]*$/.test(lineBefore))
+          ) {
+            return { handled: false };
+          }
+          if (/[a-zA-Z0-9_]/.test(nextChar)) {
+            return { handled: false };
+          }
+          // Avoid duplicating if immediately adjacent to identical quote character
+          if (prevChar === key && !cfg.tripleQuotes) {
+            return { handled: false };
+          }
+        } else {
+          // Brackets (), [], {}: VS Code only auto-closes before whitespace, EOL, or closing/separator punctuation
+          const canAutoCloseBracket =
+            nextChar === '' || /^[\s;:.,=}\])>]$/.test(nextChar);
+          if (!canAutoCloseBracket) {
+            return { handled: false };
+          }
+        }
+
+        const nextValue =
+          value.substring(0, selectionStart) + key + closeChar + value.substring(selectionEnd);
+        const newPos = selectionStart + 1;
+        return { handled: true, nextValue, selectionStart: newPos, selectionEnd: newPos };
+      }
+    }
+  }
+
+  return { handled: false };
+}
+
+export function handleCodeIndentKeyDown(
+  e: React.KeyboardEvent<HTMLTextAreaElement>,
+  value: string,
+  onChange: (newValue: string) => void,
+  language: string = 'python'
+): boolean {
+  const outcome = computeCodeEditorKeyOutcome(e, value, language);
+  if (!outcome.handled) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  const textarea = e.currentTarget;
+  if (outcome.nextValue !== undefined && outcome.nextValue !== value) {
+    onChange(outcome.nextValue);
+  }
+  if (outcome.selectionStart !== undefined && outcome.selectionEnd !== undefined) {
+    const start = outcome.selectionStart;
+    const end = outcome.selectionEnd;
+    requestAnimationFrame(() => {
+      textarea.setSelectionRange(start, end);
+    });
+  }
+  return true;
 }
 
 // ============================================================================
@@ -828,6 +1162,49 @@ export interface CodeEditorProps {
 const CODE_FONT_FAMILY =
   'var(--font-mono, \'JetBrains Mono\', \'Ubuntu Mono\', \'Noto Sans Mono\', \'DejaVu Sans Mono\', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace)';
 
+interface CodeHistoryEntry {
+  value: string;
+  selectionStart: number;
+  selectionEnd: number;
+}
+
+function getTerminalLaunchCommand(language: string): string {
+  const norm = normalizeAutoCompleteLang(language);
+  switch (norm) {
+    case 'python':
+      return 'python3 main.py';
+    case 'javascript':
+      return 'node main.js';
+    case 'typescript':
+      return 'npx tsx main.ts';
+    case 'c':
+      return 'gcc main.c -lm -o main && ./main';
+    case 'cpp':
+      return 'g++ -std=c++20 main.cpp -o main && ./main';
+    case 'rust':
+      return 'rustc main.rs -o main && ./main';
+    case 'go':
+      return 'go run main.go';
+    case 'bash':
+      return 'bash main.sh';
+    case 'sql':
+      return 'sqlite3 :memory: < query.sql';
+    case 'json':
+      return 'jq . data.json';
+    case 'html':
+      return 'preview index.html';
+    case 'css':
+      return 'preview styles.css';
+    default:
+      return `${norm || 'code'} run`;
+  }
+}
+
+function supportsInteractiveStepInput(language: string): boolean {
+  const norm = normalizeAutoCompleteLang(language);
+  return norm === 'python' || norm === 'javascript' || norm === 'typescript';
+}
+
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   value,
   onChange,
@@ -846,18 +1223,33 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [isRunning, setIsRunning] = useState(false);
   const [runStatusText, setRunStatusText] = useState('');
   const [runResult, setRunResult] = useState<CodeRunResult | null>(null);
-  const [showStdin, setShowStdin] = useState(false);
-  const [stdinText, setStdinText] = useState('');
+
+  // Integrated VS Code Terminal state
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [awaitingInput, setAwaitingInput] = useState(false);
+  const [awaitingPromptText, setAwaitingPromptText] = useState('');
+  const [terminalInputDraft, setTerminalInputDraft] = useState('');
+  const [queuedInputs, setQueuedInputs] = useState<string[]>([]);
+  const [inputHistory, setInputHistory] = useState<string[]>([]);
+  const [historyCursor, setHistoryCursor] = useState<number>(-1);
+  const [terminalCommandLine, setTerminalCommandLine] = useState<string>('');
   const [copiedOutput, setCopiedOutput] = useState(false);
   const [showWarnings, setShowWarnings] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const stdinRef = useRef<HTMLTextAreaElement>(null);
+  const terminalInputRef = useRef<HTMLTextAreaElement>(null);
+  const terminalBodyRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const activeRunLangRef = useRef<string>('');
+
+  // Local VS Code Undo / Redo stack so programmatic Tab/Enter/Auto-close edits undo cleanly
+  const undoStackRef = useRef<CodeHistoryEntry[]>([]);
+  const redoStackRef = useRef<CodeHistoryEntry[]>([]);
+  const lastTypingAtRef = useRef<number>(0);
 
   const safeValue = value ?? '';
   const langTheme = getLanguageTheme(language);
-  const tabSize = language.toLowerCase() === 'python' || language.toLowerCase() === 'py' ? 4 : 2;
+  const tabSize = VS_CODE_TAB_SIZE;
   const lineCount = Math.max(1, safeValue.split('\n').length);
   const expectsStdin = useMemo(
     () => codeNeedsStdin(safeValue, langTheme.id),
@@ -898,6 +1290,43 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     };
   }, []);
 
+  // Auto-scroll terminal body and focus terminal input box whenever awaiting input
+  useEffect(() => {
+    if (!terminalOpen) return;
+    if (terminalBodyRef.current) {
+      terminalBodyRef.current.scrollTop = terminalBodyRef.current.scrollHeight;
+    }
+    if (awaitingInput) {
+      requestAnimationFrame(() => {
+        terminalInputRef.current?.focus();
+      });
+    }
+  }, [terminalOpen, awaitingInput, runResult, isRunning, queuedInputs.length]);
+
+  const pushUndoSnapshot = useCallback(
+    (entry: CodeHistoryEntry, coalesceTyping = false) => {
+      const now = Date.now();
+      const stack = undoStackRef.current;
+      if (
+        coalesceTyping &&
+        stack.length > 0 &&
+        now - lastTypingAtRef.current < 550
+      ) {
+        lastTypingAtRef.current = now;
+        redoStackRef.current = [];
+        return;
+      }
+      const top = stack[stack.length - 1];
+      if (!top || top.value !== entry.value) {
+        stack.push(entry);
+        if (stack.length > 150) stack.shift();
+      }
+      lastTypingAtRef.current = now;
+      redoStackRef.current = [];
+    },
+    []
+  );
+
   const handleManualLanguageChange = (nextVal: string) => {
     if (!onLanguageChange) return;
     if (nextVal === '__auto__') {
@@ -913,6 +1342,57 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     setWasAutoDetected(false);
     onLanguageChange(nextVal);
   };
+
+  const executeSnippet = useCallback(
+    async (
+      effectiveLang: string,
+      inputsForRun: string[],
+      interactiveMode: boolean
+    ) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      activeRunLangRef.current = effectiveLang;
+
+      setTerminalOpen(true);
+      setTerminalCommandLine(getTerminalLaunchCommand(effectiveLang));
+      setAwaitingInput(false);
+      setAwaitingPromptText('');
+      setIsRunning(true);
+      setShowWarnings(false);
+      setRunStatusText(`Running ${getLanguageTheme(effectiveLang).name}...`);
+
+      try {
+        const result = await runCodeSnippet(safeValue, effectiveLang, {
+          stdin: inputsForRun.join('\n'),
+          interactiveStdin: interactiveMode,
+          signal: controller.signal,
+          onStatus: (msg) => setRunStatusText(msg),
+        });
+        if (abortControllerRef.current !== controller) return;
+
+        setRunResult(result);
+
+        if (result.status === 'needs_input') {
+          setAwaitingInput(true);
+          setAwaitingPromptText(result.pendingPrompt ?? '');
+        } else if (result.stdinEmptyHint) {
+          setAwaitingInput(true);
+          setAwaitingPromptText('');
+        } else {
+          setAwaitingInput(false);
+          setAwaitingPromptText('');
+        }
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        setIsRunning(false);
+        setRunStatusText('');
+      }
+    },
+    [safeValue]
+  );
 
   const handleRunCode = useCallback(async () => {
     if (isRunning) {
@@ -933,33 +1413,74 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
     }
 
-    // If code reads from stdin (scanf / cin / input()) and no stdin has been entered yet,
-    // smoothly reveal the stdin bar so the user can enter input immediately.
-    if (codeNeedsStdin(safeValue, effectiveLang) && !stdinText.trim()) {
-      setShowStdin(true);
+    setQueuedInputs([]);
+    setTerminalInputDraft('');
+    setHistoryCursor(-1);
+
+    // For compiled / remote languages (C, C++, Rust, Go, Bash) that read stdin:
+    // open the integrated bottom terminal and wait in the input box upfront if it expects input
+    if (!supportsInteractiveStepInput(effectiveLang) && codeNeedsStdin(safeValue, effectiveLang)) {
+      activeRunLangRef.current = effectiveLang;
+      setTerminalOpen(true);
+      setTerminalCommandLine(getTerminalLaunchCommand(effectiveLang));
+      setRunResult(null);
+      setAwaitingInput(true);
+      setAwaitingPromptText('stdin');
+      requestAnimationFrame(() => terminalInputRef.current?.focus());
+      return;
     }
 
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    setIsRunning(true);
-    setShowWarnings(false);
-    setRunStatusText(`Running ${getLanguageTheme(effectiveLang).name}...`);
+    await executeSnippet(effectiveLang, [], supportsInteractiveStepInput(effectiveLang));
+  }, [isRunning, langTheme.id, autoDetectEnabled, safeValue, onLanguageChange, executeSnippet]);
 
-    try {
-      const result = await runCodeSnippet(safeValue, effectiveLang, {
-        stdin: stdinText,
-        signal: controller.signal,
-        onStatus: (msg) => setRunStatusText(msg),
-      });
-      setRunResult(result);
-    } finally {
-      if (abortControllerRef.current === controller) {
-        abortControllerRef.current = null;
+  const handleTerminalSubmitInput = useCallback(
+    async (sendEof = false) => {
+      if (isRunning) return;
+      const effectiveLang = activeRunLangRef.current || langTheme.id;
+      const trimmedDraft = terminalInputDraft;
+
+      if (sendEof) {
+        await executeSnippet(effectiveLang, queuedInputs, false);
+        return;
       }
-      setIsRunning(false);
-      setRunStatusText('');
-    }
-  }, [isRunning, langTheme.id, autoDetectEnabled, safeValue, onLanguageChange, stdinText]);
+
+      const nextInputs =
+        queuedInputs.length > 0 ? [...queuedInputs, trimmedDraft] : trimmedDraft ? [trimmedDraft] : [];
+
+      if (trimmedDraft) {
+        setInputHistory((prev) =>
+          prev[prev.length - 1] === trimmedDraft ? prev : [...prev.slice(-29), trimmedDraft]
+        );
+      }
+      setQueuedInputs(nextInputs);
+      setTerminalInputDraft('');
+      setHistoryCursor(-1);
+
+      await executeSnippet(effectiveLang, nextInputs, supportsInteractiveStepInput(effectiveLang));
+    },
+    [isRunning, langTheme.id, terminalInputDraft, queuedInputs, executeSnippet]
+  );
+
+  const handleToggleTerminal = () => {
+    setTerminalOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        if (!terminalCommandLine) {
+          setTerminalCommandLine(getTerminalLaunchCommand(langTheme.id));
+        }
+        requestAnimationFrame(() => terminalInputRef.current?.focus());
+      }
+      return next;
+    });
+  };
+
+  const handleClearTerminal = () => {
+    setRunResult(null);
+    setAwaitingInput(false);
+    setAwaitingPromptText('');
+    setQueuedInputs([]);
+    setTerminalInputDraft('');
+  };
 
   const handleCopy = async () => {
     try {
@@ -1010,8 +1531,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     boxSizing: 'border-box',
   };
 
+  const shouldRenderInputBox =
+    !isRunning && (awaitingInput || terminalOpen);
+
   return (
     <div
+      data-aether-code-editor="true"
+      data-no-workspace-swipe="true"
       className={`overflow-hidden transition-all duration-200 flex flex-col ${
         isCompanion
           ? 'w-full h-full'
@@ -1022,7 +1548,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             }`
       }`}
     >
-      {/* Code Block Header (OneNote Palette with Auto Language Indicator & Run Button) */}
+      {/* Code Block Header (VS Code Toolbar with Language, Run, Terminal, Copy) */}
       <div
         className={`px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs font-mono select-none transition-colors shrink-0 ${
           darkMode
@@ -1076,10 +1602,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </span>
           )}
 
-          {/* Auto-detected subtle badge */}
+          {/* Auto-detected subtle label */}
           {autoDetectEnabled && wasAutoDetected && (
             <span
-              className={`hidden sm:inline-flex items-center gap-0.5 text-[9px] font-sans font-semibold px-1.5 py-0.5 rounded-full border ${
+              className={`hidden sm:inline-flex items-center gap-0.5 text-[9px] font-sans font-semibold px-1.5 py-0.5 rounded border ${
                 darkMode
                   ? 'bg-cyan-500/10 text-cyan-300 border-cyan-400/25'
                   : 'bg-sky-50 text-sky-700 border-sky-200'
@@ -1091,17 +1617,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </span>
           )}
 
-          {/* Line Count Badge */}
+          {/* Line Count & Tab Indicator */}
           <span
-            className={`hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded whitespace-nowrap ${
+            className={`hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums ${
               darkMode ? 'bg-white/5 text-slate-400' : 'bg-black/5 text-slate-500'
             }`}
           >
-            {lineCount} {lineCount === 1 ? 'line' : 'lines'}
+            {lineCount} {lineCount === 1 ? 'line' : 'lines'} · Spaces: {VS_CODE_TAB_SIZE}
           </span>
         </div>
 
-        {/* Right Header Actions: Run Button + Stdin Toggle + Copy Button + Custom Actions */}
+        {/* Right Header Actions: Run + Terminal Toggle + Copy + Custom Actions */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {/* Interactive Run / Stop Button */}
           <button
@@ -1129,31 +1655,37 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             )}
           </button>
 
-          {/* Optional Stdin Toggle */}
+          {/* Integrated Terminal Toggle Button */}
           <button
             type="button"
-            onClick={() => setShowStdin((s) => !s)}
-            className={`px-1.5 py-1 sm:py-0.5 rounded text-[10px] font-sans transition-all flex items-center gap-1 active:scale-95 cursor-pointer ${
-              showStdin || stdinText
+            onClick={handleToggleTerminal}
+            className={`px-1.5 sm:px-2 py-1 sm:py-0.5 rounded text-[10px] font-sans font-medium transition-all flex items-center gap-1 active:scale-95 cursor-pointer ${
+              awaitingInput
                 ? darkMode
-                  ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/30'
+                  ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/40'
+                  : 'bg-amber-100 text-amber-800 ring-1 ring-amber-400'
+                : terminalOpen
+                ? darkMode
+                  ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/35'
                   : 'bg-sky-100 text-sky-700 ring-1 ring-sky-300'
                 : expectsStdin
                 ? darkMode
-                  ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/30'
+                  ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/25'
                   : 'bg-amber-50 hover:bg-amber-100 text-amber-700 ring-1 ring-amber-300'
                 : darkMode
-                ? 'bg-white/5 hover:bg-white/15 text-slate-400 hover:text-slate-200'
-                : 'bg-black/5 hover:bg-black/10 text-slate-500 hover:text-slate-800'
+                ? 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white'
+                : 'bg-black/5 hover:bg-black/10 text-slate-600 hover:text-slate-900'
             }`}
             title={
-              expectsStdin
-                ? 'This code reads from stdin (scanf / cin / input) — click to enter test input'
-                : 'Provide standard input (stdin) for input() / scanf / cin'
+              awaitingInput
+                ? 'Terminal waiting for program input'
+                : terminalOpen
+                ? 'Hide integrated terminal'
+                : 'Open integrated VS Code terminal'
             }
           >
             <Terminal className="w-3 h-3" />
-            <span className="hidden sm:inline">Input</span>
+            <span className="hidden sm:inline">Terminal</span>
           </button>
 
           <button
@@ -1184,50 +1716,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           {headerActions}
         </div>
       </div>
-
-      {/* Collapsible Stdin Bar */}
-      <AnimatePresence initial={false}>
-        {showStdin && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className={`overflow-hidden border-b ${
-              darkMode ? 'bg-[#10131e] border-white/5' : 'bg-slate-50 border-slate-200'
-            }`}
-          >
-            <div className="px-3 py-2 flex items-start gap-2">
-              <span
-                className={`text-[10px] font-mono uppercase tracking-wider pt-1 shrink-0 ${
-                  darkMode ? 'text-cyan-400/80' : 'text-sky-700'
-                }`}
-              >
-                stdin:
-              </span>
-              <textarea
-                ref={stdinRef}
-                value={stdinText}
-                onChange={(e) => setStdinText(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    void handleRunCode();
-                  }
-                }}
-                rows={2}
-                placeholder="Enter program input lines here (e.g., aaabbcc) — press Ctrl+Enter to run..."
-                className={`flex-1 bg-transparent font-mono text-xs focus:outline-none resize-none ${
-                  darkMode
-                    ? 'text-slate-200 placeholder:text-slate-500'
-                    : 'text-slate-800 placeholder:text-slate-400'
-                }`}
-              />
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* Unified Scroll Container: Sticky Line Number Gutter + Pixel-Locked CSS Grid Overlay */}
       <div
@@ -1291,17 +1779,101 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               value={safeValue}
               rows={1}
               wrap="off"
-              onChange={(e) => onChange(e.target.value)}
+              onChange={(e) => {
+                pushUndoSnapshot(
+                  {
+                    value: safeValue,
+                    selectionStart: e.target.selectionStart ?? safeValue.length,
+                    selectionEnd: e.target.selectionEnd ?? safeValue.length,
+                  },
+                  true
+                );
+                onChange(e.target.value);
+              }}
               onKeyDown={(e) => {
+                // Run code shortcut: Ctrl/Cmd+Enter
                 if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                   e.preventDefault();
                   e.stopPropagation();
                   void handleRunCode();
                   return;
                 }
-                handleCodeIndentKeyDown(e, safeValue, onChange, language);
+
+                // Toggle integrated terminal: Ctrl+`
+                if (e.ctrlKey && e.key === '`') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleToggleTerminal();
+                  return;
+                }
+
+                // VS Code Local Undo / Redo (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl/Cmd+Y)
+                if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                  const lowerKey = e.key.toLowerCase();
+                  if (lowerKey === 'z' || lowerKey === 'y') {
+                    const isRedo = (lowerKey === 'z' && e.shiftKey) || (lowerKey === 'y' && !e.shiftKey);
+                    const isUndo = lowerKey === 'z' && !e.shiftKey;
+                    const ta = e.currentTarget;
+                    if (isUndo && undoStackRef.current.length > 0) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const prev = undoStackRef.current.pop()!;
+                      redoStackRef.current.push({
+                        value: safeValue,
+                        selectionStart: ta.selectionStart,
+                        selectionEnd: ta.selectionEnd,
+                      });
+                      onChange(prev.value);
+                      requestAnimationFrame(() => {
+                        ta.setSelectionRange(prev.selectionStart, prev.selectionEnd);
+                      });
+                      return;
+                    }
+                    if (isRedo && redoStackRef.current.length > 0) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const next = redoStackRef.current.pop()!;
+                      undoStackRef.current.push({
+                        value: safeValue,
+                        selectionStart: ta.selectionStart,
+                        selectionEnd: ta.selectionEnd,
+                      });
+                      onChange(next.value);
+                      requestAnimationFrame(() => {
+                        ta.setSelectionRange(next.selectionStart, next.selectionEnd);
+                      });
+                      return;
+                    }
+                  }
+                }
+
+                // VS Code 4-space Tab / Shift+Tab / Enter / Backspace & Bracket/Quote/Tag Auto-Completion
+                const outcome = computeCodeEditorKeyOutcome(e, safeValue, language);
+                if (outcome.handled) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const ta = e.currentTarget;
+                  if (outcome.nextValue !== undefined && outcome.nextValue !== safeValue) {
+                    pushUndoSnapshot(
+                      {
+                        value: safeValue,
+                        selectionStart: ta.selectionStart,
+                        selectionEnd: ta.selectionEnd,
+                      },
+                      false
+                    );
+                    onChange(outcome.nextValue);
+                  }
+                  if (outcome.selectionStart !== undefined && outcome.selectionEnd !== undefined) {
+                    const start = outcome.selectionStart;
+                    const end = outcome.selectionEnd;
+                    requestAnimationFrame(() => {
+                      ta.setSelectionRange(start, end);
+                    });
+                  }
+                }
               }}
-              placeholder={placeholder || `# Enter ${langTheme.name} implementation... (Ctrl+Enter to run)`}
+              placeholder={placeholder || `# Enter ${langTheme.name} code... (Tab = 4 spaces · Ctrl+Enter to run)`}
               spellCheck={false}
               autoCapitalize="off"
               autoComplete="off"
@@ -1317,9 +1889,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       </div>
 
-      {/* Animated Output Terminal Console */}
+      {/* VS Code Integrated Bottom Terminal */}
       <AnimatePresence initial={false}>
-        {(isRunning || runResult) && (
+        {terminalOpen && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
@@ -1328,129 +1900,264 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             className={`overflow-hidden border-t shrink-0 ${
               darkMode
                 ? 'bg-[#0b0e17] border-white/10 text-slate-200'
-                : 'bg-slate-900 border-slate-300 text-slate-100'
+                : 'bg-[#0f172a] border-slate-300 text-slate-100'
             }`}
           >
-            {/* Output Console Header */}
+            {/* VS Code Terminal Header Bar */}
             <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.03] text-[10px] font-mono select-none">
               <div className="flex items-center gap-2 min-w-0">
+                <Terminal className="w-3 h-3 text-slate-400 shrink-0" />
+                <span className="font-bold uppercase tracking-wider text-slate-200">
+                  TERMINAL
+                </span>
                 {isRunning ? (
-                  <>
-                    <Loader2 className="w-3 h-3 animate-spin text-emerald-400 shrink-0" />
-                    <span className="text-emerald-300 truncate">{runStatusText || 'Running...'}</span>
-                  </>
+                  <span className="flex items-center gap-1.5 text-emerald-300 truncate">
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                    <span className="truncate">{runStatusText || 'Running...'}</span>
+                  </span>
+                ) : awaitingInput ? (
+                  <span className="text-amber-300 truncate">
+                    · Waiting for input
+                  </span>
                 ) : runResult ? (
-                  <>
+                  <span className="flex items-center gap-1.5 text-slate-400 truncate tabular-nums">
                     <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        runResult.status === 'success'
-                          ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]'
-                          : 'bg-rose-400 shadow-[0_0_6px_rgba(251,113,133,0.8)]'
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        runResult.status === 'success' ? 'bg-emerald-400' : 'bg-rose-400'
                       }`}
                     />
-                    <span className="font-bold uppercase tracking-wider text-slate-300 truncate">
-                      Output · {runResult.runtimeLabel}
+                    <span className="truncate">
+                      {runResult.runtimeLabel} · {runResult.durationMs}ms
                     </span>
-                    <span className="text-slate-500 shrink-0">{runResult.durationMs}ms</span>
-                  </>
-                ) : null}
+                  </span>
+                ) : (
+                  <span className="text-slate-400 truncate">
+                    · {langTheme.name}
+                  </span>
+                )}
               </div>
 
-              {!isRunning && runResult && (
-                <div className="flex items-center gap-1 shrink-0">
-                  {!runResult.htmlPreview && (
-                    <button
-                      type="button"
-                      onClick={handleCopyOutput}
-                      className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white transition cursor-pointer flex items-center gap-1"
-                      title="Copy output"
-                    >
-                      {copiedOutput ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
-                      <span>{copiedOutput ? 'Copied' : 'Copy'}</span>
-                    </button>
-                  )}
+              <div className="flex items-center gap-1 shrink-0">
+                {runResult && !runResult.htmlPreview && (
                   <button
                     type="button"
-                    onClick={() => setRunResult(null)}
-                    className="p-0.5 rounded hover:bg-white/15 text-slate-400 hover:text-white transition cursor-pointer"
-                    title="Close output console"
+                    onClick={handleCopyOutput}
+                    className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white transition cursor-pointer flex items-center gap-1"
+                    title="Copy terminal output"
                   >
-                    <X className="w-3 h-3" />
+                    {copiedOutput ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
+                    <span>{copiedOutput ? 'Copied' : 'Copy'}</span>
                   </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleClearTerminal}
+                  className="p-1 rounded hover:bg-white/15 text-slate-400 hover:text-white transition cursor-pointer"
+                  title="Clear terminal"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isRunning) abortControllerRef.current?.abort();
+                    setTerminalOpen(false);
+                    setAwaitingInput(false);
+                  }}
+                  className="p-1 rounded hover:bg-white/15 text-slate-400 hover:text-white transition cursor-pointer"
+                  title="Close terminal"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+
+            {/* Terminal Transcript + Live Input Prompt */}
+            <div ref={terminalBodyRef} className="max-h-72 overflow-auto">
+              {runResult?.htmlPreview ? (
+                <iframe
+                  title="Live Code Preview"
+                  sandbox="allow-scripts"
+                  srcDoc={runResult.htmlPreview}
+                  className="w-full h-52 bg-white border-0 block"
+                />
+              ) : (
+                <div className="p-3 font-mono text-xs leading-relaxed space-y-2 select-text">
+                  {/* Command Echo */}
+                  <div className="text-slate-400 flex items-center gap-1.5 select-none">
+                    <span className="text-cyan-400">~/aether</span>
+                    <span className="text-slate-500">$</span>
+                    <span className="text-slate-300 select-text">
+                      {terminalCommandLine || getTerminalLaunchCommand(language)}
+                    </span>
+                  </div>
+
+                  {/* Transcript of previously queued inputs for compiled/non-interactive languages */}
+                  {!supportsInteractiveStepInput(activeRunLangRef.current || langTheme.id) &&
+                    queuedInputs.length > 0 && (
+                      <div className="text-amber-200/85 whitespace-pre-wrap break-words">
+                        {queuedInputs.map((line, idx) => (
+                          <div key={idx}>
+                            <span className="text-amber-400/75 select-none">&gt; </span>
+                            {line}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                  {runResult?.stdout && (
+                    <pre className="m-0 whitespace-pre-wrap break-words text-emerald-200/95">
+                      {runResult.stdout}
+                    </pre>
+                  )}
+
+                  {runResult?.returnValue && (
+                    <div className="text-cyan-300/90 whitespace-pre-wrap break-words">
+                      <span className="opacity-50 select-none">=&gt; </span>
+                      {runResult.returnValue}
+                    </div>
+                  )}
+
+                  {runResult?.stderr && (
+                    <pre className="m-0 whitespace-pre-wrap break-words text-rose-300">
+                      {runResult.stderr}
+                    </pre>
+                  )}
+
+                  {runResult?.warnings && (
+                    <div className="pt-1 border-t border-white/5">
+                      <button
+                        type="button"
+                        onClick={() => setShowWarnings((w) => !w)}
+                        className="text-[10px] font-sans text-amber-300/80 hover:text-amber-200 transition cursor-pointer flex items-center gap-1"
+                      >
+                        <span>{showWarnings ? '▾' : '▸'} Compiler / runtime warnings (non-fatal)</span>
+                      </button>
+                      {showWarnings && (
+                        <pre className="mt-1.5 m-0 whitespace-pre-wrap break-words text-amber-200/75 text-[11px]">
+                          {runResult.warnings}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+
+                  {!isRunning &&
+                    runResult &&
+                    runResult.status !== 'needs_input' &&
+                    !runResult.stdout &&
+                    !runResult.returnValue &&
+                    !runResult.stderr &&
+                    !runResult.stdinEmptyHint && (
+                      <div className="text-slate-500 italic">
+                        Process exited cleanly with no output.
+                      </div>
+                    )}
+
+                  {/* Integrated Terminal Interactive Input Box (appears automatically when input is needed or in Terminal mode) */}
+                  {shouldRenderInputBox && (
+                    <div
+                      className={`mt-1.5 rounded-lg border px-2.5 py-2 transition-colors ${
+                        awaitingInput
+                          ? 'bg-amber-500/[0.08] border-amber-400/35'
+                          : 'bg-white/[0.03] border-white/10'
+                      }`}
+                    >
+                      {awaitingInput && (
+                        <div className="text-[10px] font-sans text-amber-300/90 mb-1.5 flex items-center justify-between gap-2">
+                          <span>
+                            {runResult?.status === 'needs_input'
+                              ? 'Program paused for input — enter value below and press Enter:'
+                              : 'Program reads stdin — enter input lines below (Shift+Enter for newline), then press Enter to run:'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleTerminalSubmitInput(true)}
+                            className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white text-[10px] font-mono shrink-0 cursor-pointer transition"
+                            title="Run with empty EOF input"
+                          >
+                            EOF
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="flex items-start gap-2">
+                        <span
+                          className={`font-mono text-xs pt-0.5 shrink-0 select-none ${
+                            awaitingInput ? 'text-amber-300' : 'text-cyan-400'
+                          }`}
+                        >
+                          {awaitingPromptText
+                            ? `${awaitingPromptText}${awaitingPromptText.endsWith(' ') ? '' : ' '}`
+                            : '>'}
+                        </span>
+                        <textarea
+                          ref={terminalInputRef}
+                          rows={1}
+                          value={terminalInputDraft}
+                          onChange={(e) => setTerminalInputDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              void handleTerminalSubmitInput(false);
+                              return;
+                            }
+                            if (
+                              e.key === 'ArrowUp' &&
+                              !terminalInputDraft.includes('\n') &&
+                              inputHistory.length > 0
+                            ) {
+                              e.preventDefault();
+                              const nextIdx =
+                                historyCursor === -1
+                                  ? inputHistory.length - 1
+                                  : Math.max(0, historyCursor - 1);
+                              setHistoryCursor(nextIdx);
+                              setTerminalInputDraft(inputHistory[nextIdx] ?? '');
+                              return;
+                            }
+                            if (
+                              e.key === 'ArrowDown' &&
+                              !terminalInputDraft.includes('\n') &&
+                              historyCursor !== -1
+                            ) {
+                              e.preventDefault();
+                              if (historyCursor + 1 >= inputHistory.length) {
+                                setHistoryCursor(-1);
+                                setTerminalInputDraft('');
+                              } else {
+                                const nextIdx = historyCursor + 1;
+                                setHistoryCursor(nextIdx);
+                                setTerminalInputDraft(inputHistory[nextIdx] ?? '');
+                              }
+                            }
+                          }}
+                          placeholder={
+                            awaitingInput
+                              ? 'Type input and press Enter (Shift+Enter for new line)...'
+                              : 'Provide stdin input line(s) and press Enter to run...'
+                          }
+                          className="flex-1 bg-transparent font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none resize-y min-h-[20px] max-h-24"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleTerminalSubmitInput(false)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-sans font-semibold flex items-center gap-1 cursor-pointer transition shrink-0 ${
+                            awaitingInput
+                              ? 'bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/40 text-amber-200'
+                              : 'bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200'
+                          }`}
+                          title="Submit input & run (Enter)"
+                        >
+                          <CornerDownLeft className="w-2.5 h-2.5" />
+                          <span>{awaitingInput ? 'Send' : 'Run'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-
-            {/* Output Body */}
-            {!isRunning && runResult && (
-              <div className="max-h-64 overflow-auto">
-                {runResult.htmlPreview ? (
-                  <iframe
-                    title="Live Code Preview"
-                    sandbox="allow-scripts"
-                    srcDoc={runResult.htmlPreview}
-                    className="w-full h-52 bg-white border-0 block"
-                  />
-                ) : (
-                  <div className="p-3 font-mono text-xs leading-relaxed space-y-2 select-text">
-                    {runResult.stdinEmptyHint && (
-                      <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/25 text-amber-200/90 text-[11px] font-sans flex items-center justify-between gap-2">
-                        <span>
-                          This program reads from standard input (<code className="font-mono text-amber-300">stdin</code>), which was empty. Type input in the <strong>stdin</strong> bar above and run again.
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowStdin(true);
-                            requestAnimationFrame(() => stdinRef.current?.focus());
-                          }}
-                          className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-[10px] font-semibold shrink-0 cursor-pointer transition"
-                        >
-                          Enter Input
-                        </button>
-                      </div>
-                    )}
-                    {runResult.stdout && (
-                      <pre className="m-0 whitespace-pre-wrap break-words text-emerald-200/95">
-                        {runResult.stdout}
-                      </pre>
-                    )}
-                    {runResult.returnValue && (
-                      <div className="text-cyan-300/90 whitespace-pre-wrap break-words">
-                        <span className="opacity-50 select-none">=&gt; </span>
-                        {runResult.returnValue}
-                      </div>
-                    )}
-                    {runResult.stderr && (
-                      <pre className="m-0 whitespace-pre-wrap break-words text-rose-300">
-                        {runResult.stderr}
-                      </pre>
-                    )}
-                    {runResult.warnings && (
-                      <div className="pt-1 border-t border-white/5">
-                        <button
-                          type="button"
-                          onClick={() => setShowWarnings((w) => !w)}
-                          className="text-[10px] font-sans text-amber-300/80 hover:text-amber-200 transition cursor-pointer flex items-center gap-1"
-                        >
-                          <span>{showWarnings ? '▾' : '▸'} Compiler / runtime warnings (non-fatal)</span>
-                        </button>
-                        {showWarnings && (
-                          <pre className="mt-1.5 m-0 whitespace-pre-wrap break-words text-amber-200/75 text-[11px]">
-                            {runResult.warnings}
-                          </pre>
-                        )}
-                      </div>
-                    )}
-                    {!runResult.stdout && !runResult.returnValue && !runResult.stderr && !runResult.stdinEmptyHint && (
-                      <div className="text-slate-500 italic">
-                        Program finished with no output.
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
           </motion.div>
         )}
       </AnimatePresence>

@@ -11,6 +11,7 @@ import {
   safePublicFetch,
   type ToolGroundingSource,
 } from './server/webBrowserTools';
+import { executeCodeOnServer } from './server/codeExecutor';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -85,6 +86,7 @@ function createApiRateLimiter(maxRequests: number, windowMs: number, scope: stri
 app.use('/api/gemini/verify', createApiRateLimiter(30, 60_000, 'verify'));
 app.use('/api/gemini/status', createApiRateLimiter(40, 60_000, 'status'));
 app.use('/api/gemini', createApiRateLimiter(80, 60_000, 'gemini'));
+app.use('/api/code', createApiRateLimiter(60, 60_000, 'code'));
 
 app.use(express.json({ limit: '35mb' }));
 
@@ -3163,8 +3165,56 @@ app.post('/api/gemini/learn-memory', async (req, res) => {
   }
 });
 
+app.post('/api/code/run', async (req, res) => {
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      language?: unknown;
+      code?: unknown;
+      stdin?: unknown;
+    };
+
+    const language = typeof body.language === 'string' ? body.language.trim() : '';
+    const code = typeof body.code === 'string' ? body.code : '';
+    const stdin = typeof body.stdin === 'string' ? body.stdin : '';
+
+    if (!language) {
+      return res.status(400).json({ error: 'Programming language is required.' });
+    }
+    if (!code.trim()) {
+      return res.json({
+        status: 'error',
+        stdout: '',
+        stderr: 'Nothing to run — enter some code first.',
+        durationMs: 0,
+        runtimeLabel: language.toUpperCase(),
+      });
+    }
+    if (code.length > 150_000) {
+      return res.status(400).json({ error: 'Code payload exceeds 150 KB limit.' });
+    }
+    if (stdin.length > 64_000) {
+      return res.status(400).json({ error: 'Standard input (stdin) exceeds 64 KB limit.' });
+    }
+
+    const result = await executeCodeOnServer(language, code, stdin);
+    return res.json(result);
+  } catch (err) {
+    return res.json({
+      status: 'error',
+      stdout: '',
+      stderr: safeErrorMessage(err, 'Failed to execute code snippet.'),
+      durationMs: 0,
+      runtimeLabel: 'Sandbox',
+    });
+  }
+});
+
 async function startServer() {
   const isProduction = process.env.NODE_ENV === 'production';
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   if (!isProduction) {
     const vite = await createViteServer({

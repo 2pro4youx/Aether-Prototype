@@ -10885,7 +10885,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       // Ignore if focused inside floating AI chat, modal dialog, or sidebar search/rename inputs outside the note canvas
       const target = e.target as HTMLElement | null;
       if (target) {
-        if (target.closest('[data-eclip5e-chat], [role="dialog"]')) return;
+        if (target.closest('[data-eclip5e-chat], [role="dialog"], [data-aether-code-editor="true"]')) return;
         const isFormControl =
           target instanceof HTMLInputElement ||
           target instanceof HTMLTextAreaElement ||

@@ -262,11 +262,12 @@ export function detectCodeLanguage(code: string): LanguageDetectionResult | null
 // ============================================================================
 
 export interface CodeRunResult {
-  status: 'success' | 'error';
+  status: 'success' | 'error' | 'needs_input';
   stdout: string;
   stderr: string;
   warnings?: string;
   stdinEmptyHint?: boolean;
+  pendingPrompt?: string;
   returnValue?: string;
   htmlPreview?: string;
   durationMs: number;
@@ -275,6 +276,7 @@ export interface CodeRunResult {
 
 export interface RunCodeOptions {
   stdin?: string;
+  interactiveStdin?: boolean;
   signal?: AbortSignal;
   onStatus?: (message: string) => void;
 }
@@ -383,7 +385,7 @@ function transpileTypeScriptLite(tsCode: string): string {
 }
 
 /**
- * Executes JavaScript inside an isolated Blob Web Worker with timeout & abort support.
+ * Executes JavaScript inside an isolated Blob Web Worker with timeout, abort, & interactive prompt() support.
  */
 function runJavaScriptInWorker(
   jsCode: string,
@@ -407,6 +409,12 @@ function runJavaScriptInWorker(
         if (v instanceof Error) return v.stack || (v.name + ': ' + v.message);
         try { return JSON.stringify(v, null, 2); } catch { return String(v); }
       };
+      class __AetherNeedInputError extends Error {
+        constructor(promptText) {
+          super('__AETHER_NEED_INPUT__');
+          this.promptText = promptText || '';
+        }
+      }
       const consoleProxy = {
         log: (...args) => logs.push(args.map(formatVal).join(' ')),
         info: (...args) => logs.push(args.map(formatVal).join(' ')),
@@ -419,26 +427,47 @@ function runJavaScriptInWorker(
         assert: (cond, ...args) => { if (!cond) errs.push('Assertion failed: ' + args.map(formatVal).join(' ')); },
       };
       self.onmessage = async (e) => {
-        const { code, stdin } = e.data;
-        const stdinLines = (stdin || '').split('\\n');
+        const { code, stdin, interactive } = e.data;
+        const hasStdin = typeof stdin === 'string' && stdin.length > 0;
+        const stdinLines = hasStdin ? stdin.replace(/\\n$/, '').split('\\n') : [];
         let stdinIdx = 0;
-        const prompt = () => (stdinIdx < stdinLines.length ? stdinLines[stdinIdx++] : '');
+        const prompt = (msg = '') => {
+          if (stdinIdx < stdinLines.length) {
+            const val = stdinLines[stdinIdx++];
+            logs.push((msg ? String(msg) + ' ' : '> ') + val);
+            return val;
+          }
+          if (interactive) {
+            throw new __AetherNeedInputError(msg ? String(msg) : '');
+          }
+          return '';
+        };
         try {
           const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
           const fn = new AsyncFunction('console', 'prompt', code);
           const result = await fn(consoleProxy, prompt);
           self.postMessage({
-            ok: true,
+            status: 'success',
             stdout: logs.join('\\n'),
             warnings: warns.join('\\n'),
             stderr: errs.join('\\n'),
             returnValue: result !== undefined ? formatVal(result) : undefined,
           });
         } catch (err) {
+          if (err && err.message === '__AETHER_NEED_INPUT__') {
+            self.postMessage({
+              status: 'needs_input',
+              pendingPrompt: err.promptText || '',
+              stdout: logs.join('\\n'),
+              warnings: warns.join('\\n'),
+              stderr: errs.join('\\n'),
+            });
+            return;
+          }
           const msg = err instanceof Error ? (err.name + ': ' + err.message) : String(err);
           errs.push(msg);
           self.postMessage({
-            ok: false,
+            status: 'error',
             stdout: logs.join('\\n'),
             warnings: warns.join('\\n'),
             stderr: errs.join('\\n'),
@@ -495,12 +524,13 @@ function runJavaScriptInWorker(
     }, TIMEOUT_MS);
 
     worker.onmessage = (ev) => {
-      const { ok, stdout, warnings, stderr, returnValue } = ev.data;
+      const { status, stdout, warnings, stderr, returnValue, pendingPrompt } = ev.data;
       finish({
-        status: ok ? 'success' : 'error',
+        status: status === 'needs_input' ? 'needs_input' : status === 'success' ? 'success' : 'error',
         stdout: stdout || '',
         warnings: warnings || undefined,
         stderr: stderr || '',
+        pendingPrompt,
         returnValue,
         durationMs: Math.round(performance.now() - startTime),
         runtimeLabel,
@@ -517,7 +547,11 @@ function runJavaScriptInWorker(
       });
     };
 
-    worker.postMessage({ code: jsCode, stdin: options?.stdin || '' });
+    worker.postMessage({
+      code: jsCode,
+      stdin: options?.stdin || '',
+      interactive: Boolean(options?.interactiveStdin),
+    });
   });
 }
 
@@ -613,12 +647,13 @@ function getOrCreatePyodideWorker(): Worker {
     }
 
     self.onmessage = async (e) => {
-      const { id, code, stdin } = e.data;
+      const { id, code, stdin, interactive } = e.data;
       let out = [];
       let err = [];
       try {
         const py = await ensurePyodide();
-        const stdinLines = stdin ? String(stdin).split('\\n') : [];
+        const rawStdin = typeof stdin === 'string' ? stdin : '';
+        const stdinLines = rawStdin.length > 0 ? rawStdin.replace(/\\n$/, '').split('\\n') : [];
         let stdinIdx = 0;
 
         py.setStdout({ batched: (msg) => out.push(msg) });
@@ -627,32 +662,68 @@ function getOrCreatePyodideWorker(): Worker {
           stdin: () => (stdinIdx < stdinLines.length ? stdinLines[stdinIdx++] + '\\n' : ''),
         });
 
-        // Provide clean builtins.input wrapper & execute user code inside a fresh isolated namespace
+        // Provide clean builtins.input wrapper with BaseException-based interactive pause & isolated namespace
         py.globals.set('__aether_stdin_lines', stdinLines);
-        py.globals.set('__aether_user_code', code);
+        py.globals.set('__aether_interactive', Boolean(interactive));
+        py.globals.set('__aether_waiting_input', false);
+        py.globals.set('__aether_pending_prompt', '');
+
         await py.runPythonAsync(\`
 import builtins
+class _AetherNeedInput(BaseException):
+    pass
+
 _aether_idx = 0
 def _aether_input(prompt=''):
-    global _aether_idx
-    if prompt:
-        print(prompt, end='')
+    global _aether_idx, __aether_waiting_input, __aether_pending_prompt
     lines = list(__aether_stdin_lines)
     if _aether_idx < len(lines):
         val = lines[_aether_idx]
         _aether_idx += 1
+        if prompt:
+            print(f"{prompt}{val}")
+        elif __aether_interactive:
+            print(val)
         return val
+    if __aether_interactive:
+        __aether_waiting_input = True
+        __aether_pending_prompt = str(prompt or '')
+        raise _AetherNeedInput()
+    if prompt:
+        print(prompt, end='')
     return ''
+
 builtins.input = _aether_input
 \`);
 
         const ns = py.globals.get('dict')();
         ns.set('__name__', '__main__');
         let result;
+        let needInput = false;
+        let pendingPrompt = '';
         try {
           result = await py.runPythonAsync(code, { globals: ns });
+        } catch (runEx) {
+          if (py.globals.get('__aether_waiting_input')) {
+            needInput = true;
+            pendingPrompt = String(py.globals.get('__aether_pending_prompt') || '');
+          } else {
+            throw runEx;
+          }
         } finally {
           if (ns && typeof ns.destroy === 'function') ns.destroy();
+        }
+
+        if (needInput) {
+          self.postMessage({
+            type: 'result',
+            id,
+            status: 'needs_input',
+            pendingPrompt,
+            stdout: out.join('\\n'),
+            stderr: err.join('\\n'),
+          });
+          return;
         }
 
         let returnValue = undefined;
@@ -667,7 +738,7 @@ builtins.input = _aether_input
         self.postMessage({
           type: 'result',
           id,
-          ok: true,
+          status: 'success',
           stdout: out.join('\\n'),
           stderr: err.join('\\n'),
           returnValue,
@@ -677,7 +748,7 @@ builtins.input = _aether_input
         self.postMessage({
           type: 'result',
           id,
-          ok: false,
+          status: 'error',
           stdout: out.join('\\n'),
           stderr: [err.join('\\n'), cleanedErr].filter(Boolean).join('\\n'),
         });
@@ -695,7 +766,7 @@ function runPythonInWorker(code: string, options?: RunCodeOptions): Promise<Code
   const startTime = performance.now();
   const runtimeLabel = 'Python 3 (Pyodide)';
   const reqId = ++pyodideReqCounter;
-  const timeoutMs = pyodideReady ? 10000 : 35000;
+  const timeoutMs = pyodideReady ? 10000 : 18000;
 
   return new Promise((resolve) => {
     cancelPyodideIdleReclaim();
@@ -723,6 +794,20 @@ function runPythonInWorker(code: string, options?: RunCodeOptions): Promise<Code
       resolve(res);
     };
 
+    const fallbackToServerPython = async () => {
+      if (settled) return;
+      settled = true;
+      pyodideActiveRuns = Math.max(0, pyodideActiveRuns - 1);
+      clearTimeout(timer);
+      worker.removeEventListener('message', onMessage);
+      worker.removeEventListener('error', onError);
+      options?.signal?.removeEventListener('abort', onAbort);
+      resetPyodideWorker();
+      options?.onStatus?.('Switching to Python 3 server runtime...');
+      const srvRes = await runViaBackendAndRemote('python', code, options);
+      resolve(srvRes);
+    };
+
     const onAbort = () => {
       finish(
         {
@@ -745,6 +830,11 @@ function runPythonInWorker(code: string, options?: RunCodeOptions): Promise<Code
     }
 
     const timer = setTimeout(() => {
+      if (!pyodideReady) {
+        // CDN Pyodide stalled — transparently run on local server Python 3
+        void fallbackToServerPython();
+        return;
+      }
       finish(
         {
           status: 'error',
@@ -769,10 +859,20 @@ function runPythonInWorker(code: string, options?: RunCodeOptions): Promise<Code
         return;
       }
       if (msg?.type === 'result' && msg.id === reqId) {
+        const stderrText = String(msg.stderr || '');
+        if (
+          !pyodideReady &&
+          msg.status === 'error' &&
+          /NetworkError|importScripts|loadPyodide|Failed to fetch/i.test(stderrText)
+        ) {
+          void fallbackToServerPython();
+          return;
+        }
         finish({
-          status: msg.ok ? 'success' : 'error',
+          status: msg.status === 'needs_input' ? 'needs_input' : msg.status === 'success' ? 'success' : 'error',
           stdout: msg.stdout || '',
-          stderr: msg.stderr || '',
+          stderr: stderrText,
+          pendingPrompt: msg.pendingPrompt,
           returnValue: msg.returnValue,
           durationMs: Math.round(performance.now() - startTime),
           runtimeLabel,
@@ -780,14 +880,16 @@ function runPythonInWorker(code: string, options?: RunCodeOptions): Promise<Code
       }
     };
 
-    const onError = (ev: ErrorEvent) => {
+    const onError = () => {
+      if (!pyodideReady) {
+        void fallbackToServerPython();
+        return;
+      }
       finish(
         {
           status: 'error',
           stdout: '',
-          stderr:
-            ev.message ||
-            'Unable to load Python WebAssembly runtime. Check network connection and try again.',
+          stderr: 'Python runtime encountered a worker error. Try running again.',
           durationMs: Math.round(performance.now() - startTime),
           runtimeLabel,
         },
@@ -798,115 +900,267 @@ function runPythonInWorker(code: string, options?: RunCodeOptions): Promise<Code
     worker.addEventListener('message', onMessage);
     worker.addEventListener('error', onError);
     if (!pyodideReady) {
-      options?.onStatus?.('Initializing Python 3 runtime (first run)...');
+      options?.onStatus?.('Initializing Python 3 runtime...');
     } else {
       options?.onStatus?.('Running Python...');
     }
-    worker.postMessage({ id: reqId, code, stdin: options?.stdin || '' });
+    worker.postMessage({
+      id: reqId,
+      code,
+      stdin: options?.stdin || '',
+      interactive: Boolean(options?.interactiveStdin),
+    });
   });
 }
 
-// Sandboxed remote compiler via Wandbox (CORS-enabled) for compiled/system languages (C, C++, Rust, Go, Bash, SQL)
-// Note: Do NOT pass 'warning' (-Wall -Wextra) by default so harmless student snippets (e.g. scanf("%s", &str))
-// do not trigger noisy compiler warning walls or false error states.
-const WANDBOX_COMPILERS: Record<string, { compiler: string; label: string; options?: string }> = {
+// Direct browser Godbolt fallback only used if `/api/code/run` is unavailable (e.g. static deploy)
+const BROWSER_GODBOLT_COMPILERS: Record<string, { ids: string[]; label: string; userArgs?: string }> = {
+  rust: { ids: ['r1820', 'r1800'], label: 'Rust (rustc)' },
+  go: { ids: ['gl12413', 'gl1238', 'gl1260'], label: 'Go' },
+  cpp: { ids: ['g141', 'g132'], label: 'C++ (GCC)', userArgs: '-std=c++20 -O2 -w' },
+  c: { ids: ['cg141', 'cg132'], label: 'C (GCC)', userArgs: '-std=c11 -O2 -w -lm' },
+};
+
+const BROWSER_WANDBOX_COMPILERS: Record<string, { compiler: string; label: string; options?: string }> = {
   cpp: { compiler: 'gcc-head', label: 'C++ (GCC)', options: 'gnu++2b' },
   c: { compiler: 'gcc-head-c', label: 'C (GCC)', options: 'c11' },
   rust: { compiler: 'rust-head', label: 'Rust (rustc)' },
   go: { compiler: 'go-head', label: 'Go' },
   bash: { compiler: 'bash', label: 'Bash' },
   sql: { compiler: 'sqlite-head', label: 'SQLite' },
+  python: { compiler: 'cpython-head', label: 'Python 3' },
 };
 
-async function runViaWandbox(
+const RUNTIME_FRIENDLY_NAMES: Record<string, string> = {
+  cpp: 'C++ (GCC)',
+  c: 'C (GCC)',
+  rust: 'Rust (rustc)',
+  go: 'Go',
+  bash: 'Bash',
+  sql: 'SQLite 3',
+  python: 'Python 3',
+};
+
+async function runViaBrowserFallbacks(
+  lang: string,
+  code: string,
+  stdin: string,
+  startTime: number,
+  signal?: AbortSignal
+): Promise<CodeRunResult | null> {
+  const godboltCfg = BROWSER_GODBOLT_COMPILERS[lang];
+  if (godboltCfg) {
+    for (const compilerId of godboltCfg.ids) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 16000);
+      const onExtAbort = () => controller.abort();
+      signal?.addEventListener('abort', onExtAbort, { once: true });
+      try {
+        const res = await fetch(`https://godbolt.org/api/compiler/${encodeURIComponent(compilerId)}/compile`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            source: code,
+            options: {
+              userArguments: godboltCfg.userArgs || '',
+              executeParameters: { args: '', stdin },
+              compilerOptions: { executorRequest: true },
+              filters: { execute: true },
+            },
+          }),
+          signal: controller.signal,
+        });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const joinLines = (arr?: Array<{ text?: string }>) =>
+          Array.isArray(arr) ? arr.map((x) => x?.text ?? '').join('\n') : '';
+        const buildCode = data.buildResult?.code ?? 0;
+        const buildStderr = joinLines(data.buildResult?.stderr).trim();
+        const execStdout = joinLines(data.stdout);
+        const execStderr = joinLines(data.stderr).trim();
+        if (data.buildResult?.timedOut || data.timedOut) {
+          return {
+            status: 'error',
+            stdout: execStdout,
+            stderr: 'Execution timed out.',
+            durationMs: Math.round(performance.now() - startTime),
+            runtimeLabel: godboltCfg.label,
+          };
+        }
+        if (buildCode !== 0 && !data.didExecute) {
+          return {
+            status: 'error',
+            stdout: '',
+            stderr: buildStderr || joinLines(data.buildResult?.stdout).trim() || 'Compilation failed.',
+            durationMs: Math.round(performance.now() - startTime),
+            runtimeLabel: godboltCfg.label,
+          };
+        }
+        const isSuccess = (data.code ?? 0) === 0;
+        return {
+          status: isSuccess ? 'success' : 'error',
+          stdout: execStdout,
+          stderr:
+            execStderr ||
+            (!isSuccess && (data.code ?? 0) !== 0 ? `Process exited with code ${data.code}` : ''),
+          warnings: isSuccess && buildStderr ? buildStderr : undefined,
+          durationMs: Math.round(performance.now() - startTime),
+          runtimeLabel: godboltCfg.label,
+        };
+      } catch {
+        if (signal?.aborted) return null;
+      } finally {
+        clearTimeout(timeout);
+        signal?.removeEventListener('abort', onExtAbort);
+      }
+    }
+  }
+
+  const wandboxCfg = BROWSER_WANDBOX_COMPILERS[lang];
+  if (wandboxCfg) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 14000);
+    const onExtAbort = () => controller.abort();
+    signal?.addEventListener('abort', onExtAbort, { once: true });
+    try {
+      const res = await fetch('https://wandbox.org/api/compile.json', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          compiler: wandboxCfg.compiler,
+          code,
+          stdin,
+          options: wandboxCfg.options || '',
+        }),
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const compilerErr = String(data.compiler_error || '').trim();
+        const programErr = String(data.program_error || '').trim();
+        const signalName = data.signal ? String(data.signal).trim() : '';
+        const hasStatus = data.status !== undefined && data.status !== null && String(data.status) !== '';
+        const exitCode = hasStatus ? Number(data.status) : signalName ? 1 : 0;
+        const isSuccess = exitCode === 0 && !signalName;
+        return {
+          status: isSuccess ? 'success' : 'error',
+          stdout: String(data.program_output || ''),
+          stderr: isSuccess
+            ? programErr
+            : [
+                compilerErr,
+                programErr,
+                signalName ? `Terminated by signal: ${signalName}` : '',
+                !compilerErr && !programErr && !signalName && exitCode !== 0
+                  ? `Process exited with code ${exitCode}`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join('\n')
+                .trim(),
+          warnings: isSuccess && compilerErr ? compilerErr : undefined,
+          durationMs: Math.round(performance.now() - startTime),
+          runtimeLabel: wandboxCfg.label,
+        };
+      }
+    } catch {
+      // handled below
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', onExtAbort);
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Primary compiled/system language runner: uses Aether server `/api/code/run` (local GCC/Python3/SQLite3/Bash + Godbolt cascade),
+ * with transparent client fallback only on static-only deployments.
+ */
+async function runViaBackendAndRemote(
   lang: string,
   code: string,
   options?: RunCodeOptions
 ): Promise<CodeRunResult> {
   const startTime = performance.now();
-  const cfg = WANDBOX_COMPILERS[lang];
-  const runtimeLabel = cfg?.label || lang.toUpperCase();
-
-  if (!cfg) {
-    return {
-      status: 'error',
-      stdout: '',
-      stderr: `Direct execution is not supported for ${lang.toUpperCase()} in the browser sandbox.`,
-      durationMs: Math.round(performance.now() - startTime),
-      runtimeLabel,
-    };
-  }
+  const runtimeLabel = RUNTIME_FRIENDLY_NAMES[lang] || lang.toUpperCase();
+  const stdin = options?.stdin || '';
+  const stdinEmptyHint = !stdin.trim() && codeNeedsStdin(code, lang);
 
   options?.onStatus?.(`Compiling & running with ${runtimeLabel}...`);
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
+  const timeout = setTimeout(() => controller.abort(), 25000);
   const onExternalAbort = () => controller.abort();
   options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
 
   try {
-    const res = await fetch('https://wandbox.org/api/compile.json', {
+    const res = await fetch('/api/code/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        compiler: cfg.compiler,
-        code,
-        stdin: options?.stdin || '',
-        options: cfg.options || '',
-      }),
+      body: JSON.stringify({ language: lang, code, stdin }),
       signal: controller.signal,
     });
 
-    if (!res.ok) {
-      throw new Error(`Sandbox compiler returned HTTP ${res.status}`);
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as {
+        status?: 'success' | 'error';
+        stdout?: string;
+        stderr?: string;
+        warnings?: string;
+        durationMs?: number;
+        runtimeLabel?: string;
+      };
+      return {
+        status: data.status === 'success' ? 'success' : 'error',
+        stdout: data.stdout || '',
+        stderr: data.stderr || '',
+        warnings: data.warnings || undefined,
+        stdinEmptyHint,
+        durationMs: typeof data.durationMs === 'number' ? data.durationMs : Math.round(performance.now() - startTime),
+        runtimeLabel: data.runtimeLabel || runtimeLabel,
+      };
     }
 
-    const data = await res.json();
-    const stdout = String(data.program_output || '');
-    const compilerErr = String(data.compiler_error || '').trim();
-    const programErr = String(data.program_error || '').trim();
-    const signalName = data.signal ? String(data.signal).trim() : '';
-    const hasExplicitStatus = data.status !== undefined && data.status !== null && String(data.status) !== '';
-    const exitCode = hasExplicitStatus ? Number(data.status) : signalName ? 1 : 0;
-    const isSuccess = exitCode === 0 && !signalName;
+    // Non-JSON / static deployment fallback (e.g. standalone Vite static hosting without server.ts)
+    if (!options?.signal?.aborted) {
+      const fallbackRes = await runViaBrowserFallbacks(lang, code, stdin, startTime, options?.signal);
+      if (fallbackRes) {
+        return { ...fallbackRes, stdinEmptyHint };
+      }
+    }
 
-    // When exitCode === 0, the program compiled & ran cleanly: any compiler_error text is strictly non-fatal warnings!
-    const warnings = isSuccess && compilerErr ? compilerErr : undefined;
-    const realStderr = isSuccess
-      ? programErr
-      : [
-          compilerErr,
-          programErr,
-          signalName ? `Terminated by signal: ${signalName}` : '',
-          !compilerErr && !programErr && !signalName && exitCode !== 0
-            ? `Process exited with code ${exitCode}`
-            : '',
-        ]
-          .filter(Boolean)
-          .join('\n')
-          .trim();
-
-    const stdinEmptyHint = !(options?.stdin || '').trim() && codeNeedsStdin(code, lang);
-
-    return {
-      status: isSuccess ? 'success' : 'error',
-      stdout,
-      stderr: realStderr,
-      warnings,
-      stdinEmptyHint,
-      durationMs: Math.round(performance.now() - startTime),
-      runtimeLabel,
-    };
-  } catch (err) {
-    const aborted = options?.signal?.aborted;
     return {
       status: 'error',
       stdout: '',
-      stderr: aborted
+      stderr: options?.signal?.aborted
         ? 'Execution stopped by user.'
-        : err instanceof Error
-        ? `Could not reach ${runtimeLabel} sandbox: ${err.message}`
-        : `Could not run ${runtimeLabel} program.`,
+        : `${runtimeLabel} runtime is temporarily unavailable. Check your connection and try again.`,
+      durationMs: Math.round(performance.now() - startTime),
+      runtimeLabel,
+    };
+  } catch {
+    if (options?.signal?.aborted) {
+      return {
+        status: 'error',
+        stdout: '',
+        stderr: 'Execution stopped by user.',
+        durationMs: Math.round(performance.now() - startTime),
+        runtimeLabel,
+      };
+    }
+
+    const fallbackRes = await runViaBrowserFallbacks(lang, code, stdin, startTime, options?.signal);
+    if (fallbackRes) {
+      return { ...fallbackRes, stdinEmptyHint };
+    }
+
+    return {
+      status: 'error',
+      stdout: '',
+      stderr: `Unable to execute ${runtimeLabel} right now. Ensure the Aether backend or internet connection is active and retry.`,
       durationMs: Math.round(performance.now() - startTime),
       runtimeLabel,
     };
@@ -933,10 +1187,12 @@ export async function runCodeSnippet(
       ? 'javascript'
       : raw === 'ts' || raw === 'tsx'
       ? 'typescript'
-      : raw === 'c++'
+      : raw === 'c++' || raw === 'cc' || raw === 'cxx'
       ? 'cpp'
-      : raw === 'sh' || raw === 'shell'
+      : raw === 'sh' || raw === 'shell' || raw === 'zsh'
       ? 'bash'
+      : raw === 'sqlite'
+      ? 'sql'
       : raw === 'md'
       ? 'markdown'
       : raw;
@@ -956,19 +1212,19 @@ export async function runCodeSnippet(
   if (lang === 'javascript') {
     options?.onStatus?.('Running JavaScript...');
     const res = await runJavaScriptInWorker(code, 'JavaScript (V8 Worker)', options);
-    return needsEmptyStdin ? { ...res, stdinEmptyHint: true } : res;
+    return needsEmptyStdin && res.status !== 'needs_input' ? { ...res, stdinEmptyHint: true } : res;
   }
 
   if (lang === 'typescript') {
     options?.onStatus?.('Transpiling & running TypeScript...');
     const transpiled = transpileTypeScriptLite(code);
     const res = await runJavaScriptInWorker(transpiled, 'TypeScript (Worker)', options);
-    return needsEmptyStdin ? { ...res, stdinEmptyHint: true } : res;
+    return needsEmptyStdin && res.status !== 'needs_input' ? { ...res, stdinEmptyHint: true } : res;
   }
 
   if (lang === 'python') {
     const res = await runPythonInWorker(code, options);
-    return needsEmptyStdin ? { ...res, stdinEmptyHint: true } : res;
+    return needsEmptyStdin && res.status !== 'needs_input' ? { ...res, stdinEmptyHint: true } : res;
   }
 
   if (lang === 'json') {
@@ -1042,5 +1298,5 @@ export async function runCodeSnippet(
     };
   }
 
-  return runViaWandbox(lang, code, options);
+  return runViaBackendAndRemote(lang, code, options);
 }
