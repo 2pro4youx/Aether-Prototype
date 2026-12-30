@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v275-pro-trial-pdf-eclipse-generator-polish',
+    category: 'ai',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 30, 2026 · v2.75',
+    tag: 'v2.75 Update',
+    title: 'Pro-Tier Essential Notes Failover, Overflow-Free PDF Covers, Clean Generator Cards & Eclipse Launch Fix',
+    summary:
+      'Update (v2.75): resolves Essential Notes synthesis timeouts on Pro Trial & mixed-tier keys with automatic best-available Gemini model failover, eliminates cover-page text overflows and redundant source lists on Reference PDFs, streamlines Studio Generator cards by removing Notes/PDF Book/Time tags, and fixes the Eclipse Agent chatbox glitch on launch.',
+    bullets: [
+      'Best-Available Pro-Tier Failover for Essential Notes — Automatically selects the strongest responsive model for your active key tier (cascading smoothly across Carbon, Neon, Argon, Hydrogen, Helium, and Flash Lite) with expanded timeout budgets to prevent Pro Trial stalls and 429 quota failures.',
+      'Overflow-Free NotebookLM Cover & Starting Page — Cleaned starting cover metadata to remove noisy source/subject clutter, added dynamic multi-step cover title scaling, and clamped horizontal/vertical cover bounds so long titles never clip.',
+      'Cleaner Studio Generator Grid — Removed redundant Notes, PDF Book, and Time corner tag pills from the Essential Notes, Briefing Doc, and Study Guide cards in Aether Studio.',
+      'Eclipse Agent Launch Stability Fix — Scoped resize containment strictly to active view-mode transitions so opening or docking Eclipse never triggers layout glitches inside the floating chatbox.',
+    ],
+  },
+  {
     id: 'rel-v274-studio-pdf-note-synthesis',
     category: 'ai',
     releaseGroup: 'dec25-late',
@@ -688,7 +704,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 29 · v2.74 · Update
+                        Dec 30 · v2.75 · Update
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

@@ -114,6 +114,50 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec30-v275-pro-trial-pdf-eclipse-generator-polish',
+    tag: 'v2.75 Update',
+    title: 'Pro-Tier Essential Notes Failover, Clean Generator Cards & Eclipse Launch Fix',
+    summary:
+      'Update (v2.75): resolves Essential Notes synthesis timeouts on Pro Trial keys with automatic best-available Gemini model failover, makes Reference PDF covers overflow-free, removes Notes/PDF Book/Time tags from Studio Generator cards, and fixes the Eclipse Agent chatbox launch glitch.',
+    changes: [
+      'Best-Available Pro-Tier Model Failover: Automatically selects the strongest responsive Gemini model available for your key tier during Essential Notes synthesis and recovers seamlessly from quota limits or timeouts',
+      'Clean Overflow-Free Reference Covers: Simplified PDF starting cover metadata and added dynamic title scaling/clamping so long titles never overflow',
+      'Streamlined Studio Generator Grid: Removed the Notes, PDF Book, and Time corner tags on Essential Notes, Briefing Doc, and Study Guide cards in Aether Studio',
+      'Eclipse Launch Stability Fix: Scoped layout containment strictly to live view-mode resizes so opening Eclipse animates cleanly without chatbox glitches',
+    ],
+    dateLabel: 'Dec 30, 2026',
+  },
+  {
+    id: 'chg-dec29-v274-studio-pdf-note-synthesis',
+    tag: 'v2.74 Major Update',
+    title: 'Multi-Source Note Synthesis, NotebookLM PDF Engine & Studio Generator Rework',
+    summary:
+      'Major Update (v2.74): introduces deduplicated multi-source Essential Notes synthesis across all 3 AIs with automated Aether-Note Section/Page creation, NotebookLM Reference PDF exports, two-part Studio Generators with Saved Studio Creations, time-budgeted Study Guides, paused Audio Overview (In Dev), and Library folder nesting.',
+    changes: [
+      'Multi-Source Essential Notes Algorithm: Scans active sources fairly, keeps clear textbook definitions, expands abstracted concepts, deduplicates overlapping points into Markdown, and can auto-create Aether-Note Sections & Pages',
+      'NotebookLM-Grade Vector PDFs: Generates Reference Book PDFs with dual-stripe cover pages, 2-pass Table of Contents, running headers/footers, bordered zebra tables, shaded callouts, and code frames',
+      'Two-Part Studio Generator & Saved Creations: Compact generators above paired with a per-workspace Saved Studio Creations shelf below; Audio Overview paused as In Dev',
+      'All-Topics Study Guides & Exhaustive Briefing Docs: Maps every topic and subtopic with study time estimates and auto-compiles Briefing Doc Reference PDFs',
+    ],
+    dateLabel: 'Dec 29, 2026',
+  },
+  {
+    id: 'chg-dec29-v273-mobile-cod-clock-smooth-eclipse',
+    tag: 'v2.73 Update',
+    title: 'Silky Aether-Note Spring Glides, COD Clock Telemetry & Mobile Vertical Studio',
+    summary:
+      'Update (v2.73): removes Aether-Note dock transition jitter via synchronous pre-paint spring interpolation, restores crisp GPU springs for Eclipse open/close, keeps the bottom message locked on resize, redesigns Clock Hub in full-height COD HUD style, and boosts mobile container fonts +15%.',
+    dateLabel: 'Dec 29, 2026',
+  },
+  {
+    id: 'chg-dec29-v272-clock-board-polish-fix',
+    tag: 'v2.72 Minor Fix',
+    title: '12hr Timer Dial, Percentage & Loop Clocks, Drag-Reorder Board Categories',
+    summary:
+      'Minor Fix (v2.72): extends the Eclipse radial Timer dial to 12 hours, calculates countdown progress by remaining percentage, loops Stopwatch clockwise fills every minute, adds horizontal Board category drag-reordering & delete, and removes the extra launcher utility button.',
+    dateLabel: 'Dec 29, 2026',
+  },
+  {
     id: 'chg-dec28-v271-board-clock-reminders-popup-fix',
     tag: 'v2.71 Update',
     title: 'Board & Dashboard Presets, Clock-Integrated Reminders & Popup Animation Fixes',

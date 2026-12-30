@@ -606,7 +606,7 @@ if (typeof window !== 'undefined') {
   initializeLowEndModeFromHardware();
 }
 
-const RELEASE_CHANGELOG_SEEN_KEY = 'aether_release_changelog_dec29_v274_seen_v1';
+const RELEASE_CHANGELOG_SEEN_KEY = 'aether_release_changelog_dec30_v275_seen_v1';
 
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);

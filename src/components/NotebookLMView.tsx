@@ -2366,7 +2366,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       return buildTextPdfAttachment(cleanedTitle, item.content, 0, {
         subtitle: subtitleByType[kind],
         metadataLines: [
-          { label: 'Edition', value: 'Aether Reference Manual (v2.74)' },
+          { label: 'Edition', value: 'Aether Reference Manual (v2.75)' },
           { label: 'Format', value: subtitleByType[kind] },
           { label: 'Scope', value: `${wordCount.toLocaleString()} Words · Comprehensive Reference Edition` },
           {
@@ -4232,9 +4232,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     <div className="p-1.5 rounded-lg bg-cyan-500/15 text-cyan-400 group-hover:scale-105 transition-transform shrink-0">
                       <Layers className="w-3.5 h-3.5" />
                     </div>
-                    <span className="text-[8.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-cyan-500/15 text-cyan-400 border border-cyan-500/25">
-                      Notes
-                    </span>
                   </div>
                   <div className="min-w-0 w-full">
                     <p
@@ -4267,9 +4264,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     <div className="p-1.5 rounded-lg bg-blue-500/15 text-blue-500 group-hover:scale-105 transition-transform shrink-0">
                       <FileSpreadsheet className="w-3.5 h-3.5" />
                     </div>
-                    <span className="text-[8.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-blue-500/15 text-blue-400 border border-blue-500/25">
-                      PDF Book
-                    </span>
                   </div>
                   <div className="min-w-0 w-full">
                     <p
@@ -4302,9 +4296,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     <div className="p-1.5 rounded-lg bg-red-500/15 text-red-500 group-hover:scale-105 transition-transform shrink-0">
                       <FileText className="w-3.5 h-3.5" />
                     </div>
-                    <span className="text-[8.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-rose-500/15 text-rose-400 border border-rose-500/25 flex items-center gap-0.5">
-                      <Clock className="w-2.5 h-2.5" /> Time
-                    </span>
                   </div>
                   <div className="min-w-0 w-full">
                     <p
