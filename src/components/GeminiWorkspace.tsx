@@ -863,23 +863,47 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       setIsAwayFromBottom(maxScroll > 48 && maxScroll - top > 96);
     };
 
+    let lastChatPersistTs = 0;
+    let lastSidePersistTs = 0;
+    let pendingChatTop: number | null = null;
+    let pendingSideTop: number | null = null;
+
+    const persistChatTop = (top: number) => {
+      if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot) return;
+      pendingChatTop = top;
+      const now = performance.now();
+      if (now - lastChatPersistTs >= 220) {
+        lastChatPersistTs = now;
+        pendingChatTop = null;
+        setGeminiConvScroll(wsSnapshot, convSnapshot, top);
+      }
+    };
+
     const onChatScroll = () => {
       if (!chatEl) return;
       const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
       syncAwayFromBottom(top);
-      if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot) return;
-      setGeminiConvScroll(wsSnapshot, convSnapshot, top);
+      persistChatTop(top);
     };
     const onSideScroll = () => {
       if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot || !sideEl) return;
       const top = sidebarLenisRef.current ? sidebarLenisRef.current.scroll : sideEl.scrollTop;
-      patchGeminiViewMemory(wsSnapshot, { sidebarScrollTop: Math.max(0, Math.round(top)) });
+      const clamped = Math.max(0, Math.round(top));
+      pendingSideTop = clamped;
+      const now = performance.now();
+      if (now - lastSidePersistTs >= 220) {
+        lastSidePersistTs = now;
+        pendingSideTop = null;
+        patchGeminiViewMemory(wsSnapshot, { sidebarScrollTop: clamped });
+      }
     };
 
     const lenis = chatLenisRef.current;
     const sideLenis = sidebarLenisRef.current;
 
-    chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
+    if (!lenis) {
+      chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
+    }
     if (!sideLenis) {
       sideEl?.addEventListener('scroll', onSideScroll, { passive: true });
     }
@@ -887,15 +911,20 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
     const unsubLenis = lenis
       ? lenis.on('scroll', (e: { scroll: number }) => {
           syncAwayFromBottom(e.scroll);
-          if (!isRestoringScrollRef.current && syncedWorkspaceIdRef.current === wsSnapshot) {
-            setGeminiConvScroll(wsSnapshot, convSnapshot, e.scroll);
-          }
+          persistChatTop(e.scroll);
         })
       : undefined;
     const unsubSideLenis = sideLenis
       ? sideLenis.on('scroll', (e: { scroll: number }) => {
           if (!isRestoringScrollRef.current && syncedWorkspaceIdRef.current === wsSnapshot) {
-            patchGeminiViewMemory(wsSnapshot, { sidebarScrollTop: Math.max(0, Math.round(e.scroll)) });
+            const clamped = Math.max(0, Math.round(e.scroll));
+            pendingSideTop = clamped;
+            const now = performance.now();
+            if (now - lastSidePersistTs >= 220) {
+              lastSidePersistTs = now;
+              pendingSideTop = null;
+              patchGeminiViewMemory(wsSnapshot, { sidebarScrollTop: clamped });
+            }
           }
         })
       : undefined;
@@ -904,12 +933,22 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
 
     return () => {
       cancelAnimationFrame(raf);
-      chatEl?.removeEventListener('scroll', onChatScroll);
+      if (!lenis) {
+        chatEl?.removeEventListener('scroll', onChatScroll);
+      }
       if (!sideLenis) {
         sideEl?.removeEventListener('scroll', onSideScroll);
       }
       if (typeof unsubLenis === 'function') unsubLenis();
       if (typeof unsubSideLenis === 'function') unsubSideLenis();
+      if (!isRestoringScrollRef.current && syncedWorkspaceIdRef.current === wsSnapshot) {
+        if (pendingChatTop !== null) {
+          setGeminiConvScroll(wsSnapshot, convSnapshot, pendingChatTop);
+        }
+        if (pendingSideTop !== null) {
+          patchGeminiViewMemory(wsSnapshot, { sidebarScrollTop: pendingSideTop });
+        }
+      }
     };
   }, [isOpen, workspaceId, chatScrollContainerRef, chatLenisRef, sidebarScrollRef, sidebarLenisRef, smoothScroll, isSidebarCollapsed, currentConversation?.id, currentConversation?.messages.length]);
 
@@ -2665,9 +2704,9 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
               <div
                 ref={sidebarScrollRef}
                 data-chat-scroll-container="true"
-                className="flex-1 overflow-y-auto overscroll-contain custom-scrollbar min-h-0 -mx-0.5 px-1 py-1"
+                className="flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] [scroll-behavior:auto] custom-scrollbar min-h-0 -mx-0.5 px-1 py-1"
               >
-                <div ref={sidebarContentRef} className="space-y-1.5">
+                <div ref={sidebarContentRef} className="space-y-1.5 [overflow-anchor:none]">
                 {filteredConversations.length === 0 ? (
                   <div className="text-center py-6 text-[11px] text-slate-500 font-mono">
                     No chats match "{searchQuery}"
@@ -3047,12 +3086,14 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
             >
               <div
                 ref={chatScrollContainerRef}
-                className="flex-1 overflow-y-auto px-2.5 pt-2 sm:px-6 sm:pt-4 custom-scrollbar gemini-chat-canvas relative z-10"
+                data-chat-scroll-container="true"
+                data-lenis-prevent
+                className="flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] [scroll-behavior:auto] px-2.5 pt-2 sm:px-6 sm:pt-4 custom-scrollbar gemini-chat-canvas relative z-10"
               >
                 <div
                   ref={chatContentRef}
                   style={{ paddingBottom: `${isMobileViewport ? promptDockHeight + 4 : promptDockHeight + 16}px` }}
-                  className="pt-[calc(3.25rem+env(safe-area-inset-top,0px))] md:pt-12 space-y-2.5 sm:space-y-4"
+                  className="pt-[calc(3.25rem+env(safe-area-inset-top,0px))] md:pt-12 space-y-2.5 sm:space-y-4 [overflow-anchor:none]"
                 >
                 {!currentConversation || currentConversation.messages.length === 0 ? (
                 /* Empty Chat Welcome Hero */

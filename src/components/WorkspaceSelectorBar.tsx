@@ -781,7 +781,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
             className={
               isDesktop
                 ? 'pt-14 pb-16 px-12 overflow-x-auto no-scrollbar [scroll-behavior:auto] [overflow-anchor:none] overscroll-x-contain'
-                : 'flex-1 min-h-0 pt-1 pb-2 px-0.5 overflow-y-auto overflow-x-hidden custom-scrollbar [overflow-anchor:none] overscroll-y-contain touch-pan-y'
+                : 'flex-1 min-h-0 pt-1 pb-2 px-0.5 overflow-y-auto overflow-x-hidden custom-scrollbar [scroll-behavior:auto] [overflow-anchor:none] overscroll-y-contain touch-pan-y'
             }
           >
             {openWorkspaces.length > 0 && (

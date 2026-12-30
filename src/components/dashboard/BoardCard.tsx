@@ -1171,7 +1171,7 @@ export const BoardCard: React.FC<BoardCardProps> = React.memo(
             onReorder={handleReorderColumns}
             layoutScroll
             data-card-scroll-area="true"
-            className={`flex-1 min-h-0 flex items-stretch gap-3 overflow-x-auto overflow-y-hidden pb-1 pr-0.5 custom-scrollbar [scroll-behavior:auto] transition-[padding] duration-200 ${
+            className={`flex-1 min-h-0 flex items-stretch gap-3 overflow-x-auto overflow-y-hidden pb-1 pr-0.5 custom-scrollbar [scroll-behavior:auto] [overflow-anchor:none] transition-[padding] duration-200 ${
               isLinkMode ? 'pt-9' : 'pt-1.5'
             }`}
           >
@@ -2363,7 +2363,7 @@ const BoardCategoryColumn: React.FC<BoardCategoryColumnProps> = React.memo(({
       {/* Scrollable Cards List Inside Column */}
       <div
         data-card-scroll-area="true"
-        className="flex-1 min-h-0 overflow-y-auto px-2.5 pb-2 space-y-2 custom-scrollbar"
+        className="flex-1 min-h-0 overflow-y-auto px-2.5 pb-2 space-y-2 custom-scrollbar [overflow-anchor:none]"
       >
         <AnimatePresence initial={false} mode="popLayout">
           {colItems.map((item) => {

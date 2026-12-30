@@ -5833,8 +5833,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       <div
                         ref={handleChatScrollRef}
                         data-chat-scroll-container="true"
+                        data-lenis-prevent
                         data-eclipse-scroll="true"
-                        className="flex-1 min-h-0 overflow-y-auto overscroll-contain [overflow-anchor:none] px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar eclipse-scroll-surface"
+                        className="flex-1 min-h-0 overflow-y-auto overscroll-contain [overflow-anchor:none] [scroll-behavior:auto] px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar eclipse-scroll-surface"
                       >
                         <div
                           ref={chatContentRef}

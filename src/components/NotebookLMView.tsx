@@ -1256,27 +1256,61 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       setIsAwayFromBottom(maxScroll > 48 && maxScroll - top > 96);
     };
 
+    let lastChatPersistTs = 0;
+    let lastSourcesPersistTs = 0;
+    let lastStudioPersistTs = 0;
+    let pendingChatTop: number | null = null;
+    let pendingSourcesTop: number | null = null;
+    let pendingStudioTop: number | null = null;
+
+    const persistChatTop = (top: number, force = false) => {
+      if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot) return;
+      const clamped = Math.max(0, Math.round(top));
+      pendingChatTop = clamped;
+      const now = performance.now();
+      if (force || now - lastChatPersistTs >= 220) {
+        lastChatPersistTs = now;
+        pendingChatTop = null;
+        patchNotebookLMViewMemory(wsSnapshot, { chatScrollTop: clamped });
+      }
+    };
+
     const onChatScroll = () => {
       if (!chatEl) return;
       const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
       syncAwayFromBottom(top);
-      if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot) return;
-      patchNotebookLMViewMemory(wsSnapshot, { chatScrollTop: Math.max(0, Math.round(top)) });
+      persistChatTop(top, false);
     };
     const onSourcesScroll = () => {
       if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot || !srcEl) return;
       const top = sourcesLenisRef.current ? sourcesLenisRef.current.scroll : srcEl.scrollTop;
-      patchNotebookLMViewMemory(wsSnapshot, { sourcesScrollTop: Math.max(0, Math.round(top)) });
+      const clamped = Math.max(0, Math.round(top));
+      pendingSourcesTop = clamped;
+      const now = performance.now();
+      if (now - lastSourcesPersistTs >= 220) {
+        lastSourcesPersistTs = now;
+        pendingSourcesTop = null;
+        patchNotebookLMViewMemory(wsSnapshot, { sourcesScrollTop: clamped });
+      }
     };
     const onStudioScroll = () => {
       if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot || !stuEl) return;
-      patchNotebookLMViewMemory(wsSnapshot, { studioScrollTop: Math.max(0, Math.round(stuEl.scrollTop)) });
+      const clamped = Math.max(0, Math.round(stuEl.scrollTop));
+      pendingStudioTop = clamped;
+      const now = performance.now();
+      if (now - lastStudioPersistTs >= 220) {
+        lastStudioPersistTs = now;
+        pendingStudioTop = null;
+        patchNotebookLMViewMemory(wsSnapshot, { studioScrollTop: clamped });
+      }
     };
 
     const lenis = chatLenisRef.current;
     const sourcesLenis = sourcesLenisRef.current;
 
-    chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
+    if (!lenis) {
+      chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
+    }
     if (!sourcesLenis) {
       srcEl?.addEventListener('scroll', onSourcesScroll, { passive: true });
     }
@@ -1285,15 +1319,20 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     const unsubLenis = lenis
       ? lenis.on('scroll', (e: { scroll: number }) => {
           syncAwayFromBottom(e.scroll);
-          if (!isRestoringScrollRef.current && syncedWorkspaceIdRef.current === wsSnapshot) {
-            patchNotebookLMViewMemory(wsSnapshot, { chatScrollTop: Math.max(0, Math.round(e.scroll)) });
-          }
+          persistChatTop(e.scroll, false);
         })
       : undefined;
     const unsubSourcesLenis = sourcesLenis
       ? sourcesLenis.on('scroll', (e: { scroll: number }) => {
           if (!isRestoringScrollRef.current && syncedWorkspaceIdRef.current === wsSnapshot) {
-            patchNotebookLMViewMemory(wsSnapshot, { sourcesScrollTop: Math.max(0, Math.round(e.scroll)) });
+            const clamped = Math.max(0, Math.round(e.scroll));
+            pendingSourcesTop = clamped;
+            const now = performance.now();
+            if (now - lastSourcesPersistTs >= 220) {
+              lastSourcesPersistTs = now;
+              pendingSourcesTop = null;
+              patchNotebookLMViewMemory(wsSnapshot, { sourcesScrollTop: clamped });
+            }
           }
         })
       : undefined;
@@ -1302,13 +1341,24 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
     return () => {
       cancelAnimationFrame(raf);
-      chatEl?.removeEventListener('scroll', onChatScroll);
+      if (!lenis) {
+        chatEl?.removeEventListener('scroll', onChatScroll);
+      }
       if (!sourcesLenis) {
         srcEl?.removeEventListener('scroll', onSourcesScroll);
       }
       stuEl?.removeEventListener('scroll', onStudioScroll);
       if (typeof unsubLenis === 'function') unsubLenis();
       if (typeof unsubSourcesLenis === 'function') unsubSourcesLenis();
+      if (syncedWorkspaceIdRef.current === wsSnapshot && !isRestoringScrollRef.current) {
+        const finalPatch: Partial<{ chatScrollTop: number; sourcesScrollTop: number; studioScrollTop: number }> = {};
+        if (pendingChatTop !== null) finalPatch.chatScrollTop = pendingChatTop;
+        if (pendingSourcesTop !== null) finalPatch.sourcesScrollTop = pendingSourcesTop;
+        if (pendingStudioTop !== null) finalPatch.studioScrollTop = pendingStudioTop;
+        if (Object.keys(finalPatch).length > 0) {
+          patchNotebookLMViewMemory(wsSnapshot, finalPatch);
+        }
+      }
     };
   }, [workspaceId, chatScrollRef, chatLenisRef, sourcesScrollRef, sourcesLenisRef, smoothScroll, isSourcesMinimized, isStudioMinimized, mobileActivePane, chatMessages?.length]);
 
@@ -3052,9 +3102,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             <div
               ref={sourcesScrollRef}
               data-chat-scroll-container="true"
-              className="flex-1 min-h-0 overflow-y-auto overscroll-contain -mx-3 px-3 pt-3 pb-4 no-scrollbar"
+              data-lenis-prevent
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain [overflow-anchor:none] [scroll-behavior:auto] -mx-3 px-3 pt-3 pb-4 no-scrollbar"
             >
-              <div ref={sourcesContentRef} className="space-y-2.5">
+              <div ref={sourcesContentRef} className="space-y-2.5 [overflow-anchor:none]">
               {expiredSourcesNotice.length > 0 && (
                 <div
                   className={`p-2.5 rounded-xl border text-[11px] flex items-start justify-between gap-2 ${
@@ -3598,9 +3649,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             <div
               ref={chatScrollRef}
               data-chat-scroll-container="true"
-              className="flex-1 min-h-0 overflow-y-auto py-2 md:py-3 pr-0.5 md:pr-1 no-scrollbar overscroll-contain"
+              data-lenis-prevent
+              className="flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] [scroll-behavior:auto] py-2 md:py-3 pr-0.5 md:pr-1 no-scrollbar overscroll-contain"
             >
-              <div ref={chatContentRef} className="space-y-2 md:space-y-3">
+              <div ref={chatContentRef} className="space-y-2 md:space-y-3 [overflow-anchor:none]">
                 <AnimatePresence key={workspaceId || 'ws-default'} initial={false}>
                   {messages.map((m) => (
                     <NotebookChatMessageRow
@@ -4228,7 +4280,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </div>
 
             {/* PART 1 (TOP): Compact 2-Column Generators Grid */}
-            <div className="shrink-0 max-h-[56%] overflow-y-auto overscroll-contain no-scrollbar pt-2.5 pb-2.5">
+            <div className="shrink-0 max-h-[56%] overflow-y-auto overscroll-contain [overflow-anchor:none] [scroll-behavior:auto] no-scrollbar pt-2.5 pb-2.5">
               <div className="grid grid-cols-2 gap-2">
                 {/* Essential Notes */}
                 <button
@@ -4483,7 +4535,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
               <div
                 ref={studioScrollRef}
-                className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-2 pr-0.5 pb-2"
+                data-lenis-prevent
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain [overflow-anchor:none] [scroll-behavior:auto] no-scrollbar space-y-2 pr-0.5 pb-2"
               >
                 {savedStudioItems.length === 0 ? (
                   <div

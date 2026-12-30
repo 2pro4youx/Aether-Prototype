@@ -2726,14 +2726,16 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
             >
               <div
                 ref={handleScrollContainerRef}
-                className="relative overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y"
+                data-chat-scroll-container="true"
+                data-lenis-prevent
+                className="relative overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none] [scroll-behavior:auto] touch-pan-y"
                 style={{
                   height: bodyHeight !== null ? '100%' : 'auto',
                   maxHeight: `${maxBodyHeight}px`,
                   WebkitOverflowScrolling: 'touch',
                 }}
               >
-                <div ref={smoothContentRef} className="relative overflow-hidden">
+                <div ref={smoothContentRef} className="relative overflow-hidden [overflow-anchor:none]">
                   <AnimatePresence mode="popLayout" initial={false} custom={tabDirection}>
                     <motion.div
                       key={activeTab}

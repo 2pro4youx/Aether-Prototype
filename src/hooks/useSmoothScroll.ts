@@ -122,11 +122,17 @@ export function attachOnDemandLenisRaf(
     wake();
   };
 
+  const onNativeScrollWake = () => {
+    if (lenis.isScrolling !== 'smooth') {
+      wake();
+    }
+  };
+
   // Capture phase ensures wake() syncs the clock BEFORE Lenis's bubble-phase VirtualScroll listener runs
   target.addEventListener('wheel', onWheelWake as EventListener, { capture: true, passive: true });
   target.addEventListener('touchstart', wake, { capture: true, passive: true });
   target.addEventListener('touchmove', wake, { capture: true, passive: true });
-  target.addEventListener('scroll', wake, { passive: true });
+  target.addEventListener('scroll', onNativeScrollWake, { passive: true });
   if (target === window) {
     window.addEventListener('keydown', onKeyDown, { passive: true });
   }
@@ -142,7 +148,7 @@ export function attachOnDemandLenisRaf(
       target.removeEventListener('wheel', onWheelWake as EventListener, { capture: true });
       target.removeEventListener('touchstart', wake, { capture: true });
       target.removeEventListener('touchmove', wake, { capture: true });
-      target.removeEventListener('scroll', wake);
+      target.removeEventListener('scroll', onNativeScrollWake);
       if (target === window) {
         window.removeEventListener('keydown', onKeyDown);
       }
@@ -653,14 +659,7 @@ export function useChatSmoothScroll<
       resizeRaf = requestAnimationFrame(() => {
         resizeRaf = null;
         if (wrapper.closest('[data-size-animating="true"]')) return;
-        if (
-          lenis.isScrolling === 'smooth' ||
-          Math.abs(lenis.targetScroll - lenis.animatedScroll) > 0.5
-        ) {
-          lenis.dimensions.resize();
-        } else {
-          lenis.resize();
-        }
+        lenis.dimensions.resize();
       });
     };
 
@@ -695,20 +694,11 @@ export function useChatSmoothScroll<
     wrapperRef.current?.classList.remove('lenis-stopped');
   }, [resetKey]);
 
-  // Debounced dimension recalculation on content or message change (never interrupts active glide)
+  // Debounced dimension recalculation on content or message change (never interrupts or snaps scroll position)
   useEffect(() => {
     if (!lenisRef.current) return;
     const timer = setTimeout(() => {
-      const lenis = lenisRef.current;
-      if (!lenis) return;
-      if (
-        lenis.isScrolling === 'smooth' ||
-        Math.abs(lenis.targetScroll - lenis.animatedScroll) > 0.5
-      ) {
-        lenis.dimensions.resize();
-      } else {
-        lenis.resize();
-      }
+      lenisRef.current?.dimensions.resize();
     }, 60);
     return () => clearTimeout(timer);
   }, deps);
