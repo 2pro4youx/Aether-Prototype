@@ -654,11 +654,11 @@ export function useChatSmoothScroll<
       lenis.resize();
     });
     const scheduleResize = () => {
-      if (wrapper.closest('[data-size-animating="true"]')) return;
+      if (wrapper.closest('[data-size-animating="true"], [data-deck-resizing="true"]')) return;
       if (resizeRaf !== null) return;
       resizeRaf = requestAnimationFrame(() => {
         resizeRaf = null;
-        if (wrapper.closest('[data-size-animating="true"]')) return;
+        if (wrapper.closest('[data-size-animating="true"], [data-deck-resizing="true"]')) return;
         lenis.dimensions.resize();
       });
     };

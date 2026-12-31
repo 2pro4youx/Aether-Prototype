@@ -240,7 +240,7 @@ function flushBatchedTextareaSyncs() {
 }
 
 function scheduleBatchedTextareaSync(el: HTMLTextAreaElement) {
-  if (!el.isConnected || el.closest('.hyprland-dormant, [aria-hidden="true"], [data-dock-animating="true"]')) {
+  if (!el.isConnected || el.closest('.hyprland-dormant, [aria-hidden="true"], [data-dock-animating="true"], [data-deck-resizing="true"]')) {
     return;
   }
   queuedBatchTextareas.add(el);
@@ -300,7 +300,7 @@ const AutoExpandingTextarea: React.FC<{
     const el = ref.current;
     if (!el || !el.isConnected) return;
     if (el.offsetWidth === 0 && el.offsetHeight === 0) return;
-    if (el.closest('.hyprland-dormant, [data-dock-animating="true"]')) return;
+    if (el.closest('.hyprland-dormant, [data-dock-animating="true"], [data-deck-resizing="true"]')) return;
     observedTextareaWidths.set(el, el.clientWidth);
     const isFocused = document.activeElement === el;
     const prevStart = isFocused ? el.selectionStart : null;
@@ -402,7 +402,7 @@ const AutoExpandingTextarea: React.FC<{
       const prevW = observedTextareaWidths.get(el) ?? 0;
       if (Math.abs(nextW - prevW) > 1) {
         observedTextareaWidths.set(el, nextW);
-        if (el.closest('.hyprland-dormant, [aria-hidden="true"], [data-dock-animating="true"]')) return;
+        if (el.closest('.hyprland-dormant, [aria-hidden="true"], [data-dock-animating="true"], [data-deck-resizing="true"]')) return;
         scheduleBatchedTextareaSync(el);
       }
     });
@@ -9418,6 +9418,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const contentInnerRef = useRef<HTMLDivElement>(null);
+  const twoColBodyRef = useRef<HTMLDivElement>(null);
   const dockShiftColRef = useRef<HTMLDivElement>(null);
   const eclip5eModeBlurActiveRef = useRef(false);
   const dockShiftXRef = useRef<number>(0);
@@ -9473,15 +9474,15 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
     };
 
-    // Sample exact damped spring ODE (stiffness: 360, damping: 34, mass: 0.68) matching Eclipse's mode glide
+    // Sample exact damped spring ODE (stiffness: 300, damping: 31, mass: 0.74) matching Eclipse's restored glide
     const buildCompositorSpringKeyframes = (startDx: number, durationMs: number): Keyframe[] => {
       const steps = 28;
       const dt = 0.001;
       const totalSec = durationMs / 1000;
       const stepSec = totalSec / steps;
-      const k = 360;
-      const c = 34;
-      const m = 0.68;
+      const k = 300;
+      const c = 31;
+      const m = 0.74;
       let pos = startDx;
       let vel = 0;
       const frames: Keyframe[] = [{ transform: `translate3d(${startDx.toFixed(2)}px, 0, 0)` }];
@@ -9665,7 +9666,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         col.dataset.dockAnimating = 'true';
         col.style.transform = '';
         dockShiftXRef.current = 0;
-        const duration = isLowEnd ? 220 : 280;
+        const duration = isLowEnd ? 240 : 380;
         const keyframes = isLowEnd
           ? [{ transform: `translate3d(${dx.toFixed(2)}px, 0, 0)` }, { transform: 'translate3d(0px, 0, 0)' }]
           : buildCompositorSpringKeyframes(dx, duration);
@@ -9695,12 +9696,12 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       setColShiftX(col, dx, true);
       const controls = animate(dx, 0, {
         ...(isLowEnd
-          ? { duration: 0.22, ease: [0.22, 1, 0.36, 1] as const }
+          ? { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const }
           : {
               type: 'spring' as const,
-              stiffness: 360,
-              damping: 34,
-              mass: 0.68,
+              stiffness: 300,
+              damping: 31,
+              mass: 0.74,
               restDelta: 0.5,
               restSpeed: 2,
             }),
@@ -14743,7 +14744,11 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
       let resizeRaf: number | null = null;
       const scheduleResize = () => {
-        if (dockAnimControlsRef.current || dockShiftColRef.current?.dataset.dockAnimating === 'true') {
+        if (
+          dockAnimControlsRef.current ||
+          dockShiftColRef.current?.dataset.dockAnimating === 'true' ||
+          twoColBodyRef.current?.hasAttribute('data-deck-resizing')
+        ) {
           return;
         }
         if (resizeRaf !== null) return;
@@ -14752,7 +14757,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           if (
             dockWaapiAnimRef.current ||
             dockAnimControlsRef.current ||
-            dockShiftColRef.current?.dataset.dockAnimating === 'true'
+            dockShiftColRef.current?.dataset.dockAnimating === 'true' ||
+            twoColBodyRef.current?.hasAttribute('data-deck-resizing')
           ) {
             return;
           }
@@ -15660,7 +15666,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         </div>
 
         {/* 2-Column Body: Pages Navigation (Page Tile) + Rich Block Canvas (Main Body Tile) */}
-        <div className="flex-1 min-h-0 flex overflow-hidden relative z-10 pt-0">
+        <div ref={twoColBodyRef} className="flex-1 min-h-0 flex overflow-hidden relative z-10 pt-0">
           {/* UNIFIED PORTALED MOBILE NAVIGATOR DRAWER: NOTEBOOKS + SECTIONS + PAGES (< 768px ONLY) */}
           {typeof document !== 'undefined' &&
             createPortal(
@@ -16117,6 +16123,20 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               stiffness: 460,
               damping: 34,
               mass: 0.65,
+            }}
+            style={{ willChange: 'width' }}
+            onAnimationStart={() => {
+              twoColBodyRef.current?.setAttribute('data-deck-resizing', 'true');
+            }}
+            onAnimationComplete={() => {
+              twoColBodyRef.current?.removeAttribute('data-deck-resizing');
+              const inner = contentInnerRef.current;
+              if (inner) {
+                const tas = Array.from(inner.querySelectorAll<HTMLTextAreaElement>('textarea'));
+                if (tas.length > 0) runBatchedTextareaPass(tas);
+              }
+              contentLenisRef.current?.dimensions.resize();
+              window.dispatchEvent(new CustomEvent('aether-onenote-layout-change'));
             }}
             className={`hidden md:flex relative shrink-0 liquid-glass rounded-2xl border shadow-xl flex-col overflow-hidden z-20 ml-2.5 sm:ml-3 md:mt-2.5 mb-2.5 sm:mb-3 ${
               darkMode

@@ -1707,19 +1707,24 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     );
   }, []);
 
-  // Eagerly keep docked metrics accurate whenever Eclipse is open in Aether-Note without causing mid-spring React re-renders
+  // Keep docked metrics accurate whenever Eclipse is enlarged/docked in Aether-Note (skip redundant re-renders in default overlay size)
   useEffect(() => {
     if (!isOpen || hidden || !isDesktop || !isOneNoteVisible) return;
-    measureDockedMetrics();
-    const raf = requestAnimationFrame(measureDockedMetrics);
-    window.addEventListener('resize', measureDockedMetrics);
-    window.addEventListener('aether-onenote-layout-change', measureDockedMetrics);
-    return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener('resize', measureDockedMetrics);
-      window.removeEventListener('aether-onenote-layout-change', measureDockedMetrics);
+    if (viewMode !== 'default' || targetViewMode !== 'default') {
+      measureDockedMetrics();
+    }
+    const handleLayoutUpdate = () => {
+      if (targetViewModeRef.current !== 'default') {
+        measureDockedMetrics();
+      }
     };
-  }, [isOpen, hidden, isDesktop, isOneNoteVisible, measureDockedMetrics]);
+    window.addEventListener('resize', handleLayoutUpdate);
+    window.addEventListener('aether-onenote-layout-change', handleLayoutUpdate);
+    return () => {
+      window.removeEventListener('resize', handleLayoutUpdate);
+      window.removeEventListener('aether-onenote-layout-change', handleLayoutUpdate);
+    };
+  }, [isOpen, hidden, isDesktop, isOneNoteVisible, viewMode, targetViewMode, measureDockedMetrics]);
 
   // Compute dynamic resize bounds so Eclipse stays beneath the Insert Block bar
   // and always leaves enough room for Aether-Note notes to remain fully visible.
@@ -1820,7 +1825,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const isResized = isWidthResized;
   const isWideLayout = isDesktop && activeWidth >= 460;
 
-  const isOneNoteOrientationDocked = isOpenInOneNote && oneNoteDockedMode !== 'default';
+  const isOneNoteOrientationDocked = !hidden && isDesktop && isOneNoteVisible && oneNoteDockedMode !== 'default';
   const oneNoteOrientationWidth =
     oneNoteDockedMode === 'horizontal'
       ? Math.min(halfViewportMaxWidth, horizontalExpandedWidth)
@@ -1910,7 +1915,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         chatContentRef.current.style.maxWidth = '';
       }
       if (panelRef.current) delete panelRef.current.dataset.sizeAnimating;
-    }, 360);
+    }, 560);
   }, []);
 
   // GPU-only pointer spotlight orb tracker for Eclipse (zero CSS var cascades, zero backdrop-filter repaints)
@@ -1957,13 +1962,24 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     eclipseOrbRef.current?.removeAttribute('data-orb-active');
   }, []);
 
-  // Couple Eclipse size spring and Aether-Note GPU FLIP glide cleanly in the exact same frame without blur stalls
+  // Couple Eclipse size spring and Aether-Note GPU FLIP glide cleanly without mid-glide text re-wrapping
   const runSeparatedOrientationTransition = useCallback(
     (nextMode: 'default' | 'vertical' | 'horizontal') => {
       clearOrientationPhaseTimers();
       targetViewModeRef.current = nextMode;
       setTargetViewMode(nextMode);
       eclipseOrbRectRef.current = null;
+
+      const chatContentNode = panelRef.current?.querySelector<HTMLElement>('[data-eclipse-chat-content="true"]');
+      if (isDesktop && chatContentNode && (nextMode === 'horizontal' || viewMode === 'horizontal')) {
+        const targetOuterW =
+          nextMode === 'horizontal'
+            ? Math.min(halfViewportMaxWidth, horizontalExpandedWidth)
+            : DEFAULT_PANEL_WIDTH;
+        const innerTargetW = Math.max(240, Math.round(targetOuterW - 28));
+        chatContentNode.style.width = `${innerTargetW}px`;
+        chatContentNode.style.maxWidth = 'none';
+      }
 
       if (!isOpenInOneNote || !isDesktop) {
         setOneNoteDockedMode('default');
@@ -1991,6 +2007,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       isDesktop,
       viewMode,
       oneNoteDockedMode,
+      halfViewportMaxWidth,
+      horizontalExpandedWidth,
       measureDockedMetrics,
       beginSizeTransitionFlags,
     ]
@@ -2004,7 +2022,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (!isOneNoteVisible || !isDesktop) {
         setOneNoteDockedMode('default');
       } else if (oneNoteDockedMode !== 'default') {
-        const exitWaitMs = Math.round(blurTimings.eclipseOutSec * 1000) + 20;
+        const exitWaitMs = Math.max(175, Math.round(blurTimings.eclipseOutSec * 1000) + 20);
         const restoreTimer = window.setTimeout(() => {
           setOneNoteDockedMode('default');
         }, exitWaitMs);
@@ -2441,28 +2459,26 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   }, [applyViewModeScrollAnchor, chatContentRef, chatLenisRef]);
 
-  // Always open Eclipse chats scrolled all the way down to the bottom (latest message)
-  // unless an active view-mode anchor is currently preserving offset across a size transition.
+  // Always open Eclipse chats scrolled to the bottom without mid-spring layout thrashing
   useLayoutEffect(() => {
     if (!isOpen || hidden || !chatScrollNode || isClockViewOpen) return;
     if (viewModeScrollAnchorRef.current) return;
 
-    // Ensure dock paddingBottom & CSS mask variable match actual prompt dock height BEFORE first scroll-to-bottom
     syncDockHeightNow(isWideLayout);
 
     isRestoringScrollRef.current = true;
     let cancelled = false;
-    let raf2 = 0;
 
-    const apply = (forceLenisSync: boolean = false) => {
+    const applyBottomSnap = () => {
       if (cancelled || viewModeScrollAnchorRef.current) return;
-      const bottomGap = Math.max(
-        0,
-        chatScrollNode.scrollHeight - chatScrollNode.clientHeight - chatScrollNode.scrollTop
-      );
-      if (forceLenisSync || bottomGap > 1) {
-        chatScrollNode.scrollTop = chatScrollNode.scrollHeight;
-        scrollToBottom(true);
+      const target = chatScrollNode.scrollHeight;
+      if (chatScrollNode.scrollTop !== target) {
+        chatScrollNode.scrollTop = target;
+      }
+      const lenis = chatLenisRef.current;
+      if (lenis) {
+        lenis.animatedScroll = chatScrollNode.scrollTop;
+        lenis.targetScroll = chatScrollNode.scrollTop;
       }
     };
 
@@ -2475,29 +2491,21 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     chatScrollNode.addEventListener('touchstart', cancelOnUserScroll, { passive: true, once: true });
     chatScrollNode.addEventListener('pointerdown', cancelOnUserScroll, { passive: true, once: true });
 
-    apply(true);
+    applyBottomSnap();
     const raf1 = requestAnimationFrame(() => {
-      apply(true);
-      raf2 = requestAnimationFrame(() => {
-        apply(false);
-      });
-    });
-    const settleTimer = window.setTimeout(() => {
-      apply(true);
+      applyBottomSnap();
       isRestoringScrollRef.current = false;
-    }, 160);
+    });
 
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
-      window.clearTimeout(settleTimer);
       chatScrollNode.removeEventListener('wheel', cancelOnUserScroll);
       chatScrollNode.removeEventListener('touchstart', cancelOnUserScroll);
       chatScrollNode.removeEventListener('pointerdown', cancelOnUserScroll);
       isRestoringScrollRef.current = false;
     };
-  }, [isOpen, hidden, chatScrollNode, isClockViewOpen, activeWsKey, scrollToBottom, smoothScroll, syncDockHeightNow, isWideLayout]);
+  }, [isOpen, hidden, chatScrollNode, isClockViewOpen, activeWsKey, smoothScroll, syncDockHeightNow, isWideLayout, chatLenisRef]);
 
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
 
@@ -4456,7 +4464,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       className={`fixed ${
         isTucked && !isOpen
           ? 'top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-0 md:top-auto md:bottom-7 md:right-0'
-          : isOpenInOneNote
+          : isOpenInOneNote || (isDesktop && isOneNoteVisible && oneNoteDockedMode !== 'default')
           ? 'top-[calc(0.75rem+env(safe-area-inset-top,0px))] right-3 md:top-auto md:bottom-[14px] md:right-[14px]'
           : `top-[calc(0.75rem+env(safe-area-inset-top,0px))] md:top-auto md:bottom-6 md:right-6 ${
               isOpen || settingsHiddenOnMobile ? 'right-3' : 'right-[4.25rem]'
@@ -4464,7 +4472,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       } ${isOpen ? 'z-[210] md:z-[60]' : 'z-[60]'} ${
         settingsHiddenOnMobile && !isOpen ? 'hidden md:flex' : 'flex'
       } flex-col items-end ${
-        isOpenInOneNote ? '' : 'transition-[right,bottom] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+        isOpenInOneNote || (isDesktop && isOneNoteVisible) ? '' : 'transition-[right,bottom] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
       } ${
         hidden ? 'select-none' : ''
       }`}
@@ -4472,7 +4480,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       {/* SVG Chromatic Aberration & Liquid Glass Displacement Shader Filter Definition */}
       <LiquidGlassSvgFilter />
 
-      <AnimatePresence mode="popLayout" initial={false}>
+      <AnimatePresence mode="wait" initial={false}>
         {/* Tucked Edge Reveal Tab (when hidden via arrow) */}
         {!isOpen && isTucked ? (
           <motion.button
@@ -4484,16 +4492,16 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               x: 0,
               opacity: 1,
               scale: 1,
-              transition: { duration: lowEndMode ? 0.16 : 0.2, ease: [0.22, 1, 0.36, 1] },
+              transition: { duration: lowEndMode ? 0.16 : 0.22, ease: [0.22, 1, 0.36, 1] },
             }}
             exit={{
               x: 14,
               opacity: 0,
               scale: 0.94,
               pointerEvents: 'none',
-              transition: { duration: 0.12, ease: [0.32, 0, 0.24, 1] },
+              transition: { duration: 0.14, ease: [0.32, 0, 0.24, 1] },
             }}
-            onAnimationStart={() => beginMotionSurfaceAnim(tuckedTabRef.current, 260)}
+            onAnimationStart={() => beginMotionSurfaceAnim(tuckedTabRef.current, 280)}
             onAnimationComplete={() => endMotionSurfaceAnim(tuckedTabRef.current)}
             onClick={() => toggleTucked(false)}
             style={{
@@ -4513,7 +4521,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             />
           </motion.button>
         ) : !isOpen ? (
-          /* Floating Minimized Container: smooth pre-clock GPU entrance & exit without backdrop blur stutter */
+          /* Floating Minimized Container: pre-clock sequential GPU entrance & exit with full textures */
           <motion.div
             ref={triggerBtnRef}
             key="gemini-trigger-btn"
@@ -4530,9 +4538,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               opacity: 0,
               y: isDesktop ? 4 : -4,
               pointerEvents: 'none',
-              transition: { duration: 0.12, ease: [0.32, 0, 0.24, 1] },
+              transition: { duration: 0.15, ease: [0.32, 0, 0.24, 1] },
             }}
-            onAnimationStart={() => beginMotionSurfaceAnim(triggerBtnRef.current, 280)}
+            onAnimationStart={() => beginMotionSurfaceAnim(triggerBtnRef.current, 360)}
             onAnimationComplete={() => endMotionSurfaceAnim(triggerBtnRef.current)}
             style={{
               borderColor:
@@ -5073,12 +5081,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     width: activeWidth,
                     height: activeHeight,
                     transition: {
-                      opacity: { duration: 0.14, ease: [0.22, 1, 0.36, 1] },
-                      scale: { type: 'spring', stiffness: 390, damping: 33, mass: 0.64, restDelta: 0.002, restSpeed: 0.02 },
-                      x: { type: 'spring', stiffness: 360, damping: 34, mass: 0.66, restDelta: 0.5, restSpeed: 2 },
-                      y: { type: 'spring', stiffness: 360, damping: 34, mass: 0.66, restDelta: 0.5, restSpeed: 2 },
-                      width: { type: 'spring', stiffness: 400, damping: 35, mass: 0.62, restDelta: 0.5, restSpeed: 2 },
-                      height: { type: 'spring', stiffness: 400, damping: 35, mass: 0.62, restDelta: 0.5, restSpeed: 2 },
+                      opacity: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                      scale: { type: 'spring', stiffness: 300, damping: 29, mass: 0.74, restDelta: 0.001, restSpeed: 0.01 },
+                      x: { type: 'spring', stiffness: 280, damping: 30, mass: 0.76, restDelta: 0.5, restSpeed: 2 },
+                      y: { type: 'spring', stiffness: 280, damping: 30, mass: 0.76, restDelta: 0.5, restSpeed: 2 },
+                      width: { type: 'spring', stiffness: 300, damping: 31, mass: 0.74, restDelta: 0.5, restSpeed: 2 },
+                      height: { type: 'spring', stiffness: 300, damping: 31, mass: 0.74, restDelta: 0.5, restSpeed: 2 },
                     },
                   }
                 : {
@@ -5087,9 +5095,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     x: 0,
                     y: 0,
                     transition: {
-                      opacity: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
-                      scale: { type: 'spring', stiffness: 340, damping: 31, mass: 0.68 },
-                      y: { type: 'spring', stiffness: 340, damping: 31, mass: 0.68 },
+                      opacity: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
+                      scale: { type: 'spring', stiffness: 300, damping: 29, mass: 0.74 },
+                      y: { type: 'spring', stiffness: 300, damping: 29, mass: 0.74 },
                     },
                   }
             }
@@ -5100,14 +5108,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     opacity: 0,
                     scale: 0.96,
                     pointerEvents: 'none',
-                    transition: { duration: 0.14, ease: [0.32, 0, 0.24, 1] },
+                    transition: { duration: 0.15, ease: [0.32, 0, 0.24, 1] },
                   }
                 : {
                     scale: 0.92,
                     opacity: 0,
                     y: isDesktop ? 10 : -8,
                     pointerEvents: 'none',
-                    transition: { duration: 0.14, ease: [0.32, 0, 0.24, 1] },
+                    transition: { duration: 0.15, ease: [0.32, 0, 0.24, 1] },
                   }
             }
             onUpdate={(latest) => {
@@ -5132,7 +5140,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 if (isSizeResize) {
                   panelRef.current.dataset.sizeAnimating = 'true';
                 } else {
-                  beginMotionSurfaceAnim(panelRef.current, 340);
+                  beginMotionSurfaceAnim(panelRef.current, 560);
                 }
               }
             }}
@@ -5852,6 +5860,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       >
                         <div
                           ref={chatContentRef}
+                          data-eclipse-chat-content="true"
                           key={`${activeWsKey}:${chatResetNonceByWs[activeWsKey] || 0}:${syncSwitchNonce}`}
                           style={{ paddingBottom: `${dockHeightRef.current + 8}px` }}
                           className="space-y-3 [overflow-anchor:none]"

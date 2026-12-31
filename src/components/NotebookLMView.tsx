@@ -974,6 +974,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [isStudioMinimized, setIsStudioMinimized] = useState<boolean>(
     () => Boolean(initialWsMem?.isStudioMinimized)
   );
+  const studioLayoutRowRef = useRef<HTMLDivElement | null>(null);
 
   // Smooth Momentum Scrolling for Source Deck via Lenis (desktop only — native touch momentum on mobile)
   const {
@@ -2947,7 +2948,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       })()}
 
       {/* 3-Zone Workspace Layout (Sources | Grounded Chat | Studio Generators) */}
-      <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-0 md:gap-4 items-stretch w-full md:p-1 md:-m-1 overflow-hidden">
+      <div
+        ref={studioLayoutRowRef}
+        className="flex-1 min-h-0 flex flex-col md:flex-row gap-0 md:gap-4 items-stretch w-full md:p-1 md:-m-1 overflow-hidden"
+      >
         {/* ================= LEFT PANEL: Sources Deck (Smooth Spring Motion Animation) ================= */}
         <motion.div
           initial={false}
@@ -2959,6 +2963,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             stiffness: 460,
             damping: 34,
             mass: 0.65,
+          }}
+          style={{ willChange: isMobileViewport ? undefined : 'width' }}
+          onAnimationStart={() => {
+            studioLayoutRowRef.current?.setAttribute('data-deck-resizing', 'true');
+          }}
+          onAnimationComplete={() => {
+            studioLayoutRowRef.current?.removeAttribute('data-deck-resizing');
+            chatLenisRef.current?.dimensions.resize();
           }}
           onPointerMove={(e) => handleDeckPointerMove('sources', sourcesOrbRef, e)}
           onPointerLeave={() => handleDeckPointerLeave('sources', sourcesOrbRef)}
@@ -4161,6 +4173,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             stiffness: 460,
             damping: 34,
             mass: 0.65,
+          }}
+          style={{ willChange: isMobileViewport ? undefined : 'width' }}
+          onAnimationStart={() => {
+            studioLayoutRowRef.current?.setAttribute('data-deck-resizing', 'true');
+          }}
+          onAnimationComplete={() => {
+            studioLayoutRowRef.current?.removeAttribute('data-deck-resizing');
+            chatLenisRef.current?.dimensions.resize();
           }}
           onPointerMove={(e) => handleDeckPointerMove('studio', studioOrbRef, e)}
           onPointerLeave={() => handleDeckPointerLeave('studio', studioOrbRef)}

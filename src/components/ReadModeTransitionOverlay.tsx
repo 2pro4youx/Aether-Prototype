@@ -92,34 +92,33 @@ export const ReadModeTransitionOverlay: React.FC<ReadModeTransitionOverlayProps>
     const editCore = darkMode ? '#e2e8f0' : '#334155';
 
     const activeBackdrop =
-      lowEndMode || prefersReducedMotion || !isBlurActive
-        ? 'blur(0px) saturate(1)'
-        : 'blur(32px) saturate(1.45)';
-    const blurDurationMs = isRevealing ? 380 : 270;
+      lowEndMode || prefersReducedMotion
+        ? 'none'
+        : 'blur(16px) saturate(1.38)';
 
     return createPortal(
       <>
         <AnimatePresence>
           {transition && (
-            /* Top-level full-viewport optical background blur veil (NO parent backdrop-root!) */
+            /* Top-level full-viewport optical background blur veil (constant blur kernel animated via GPU opacity) */
             <motion.div
               key={`readmode-backdrop-${transition.id}`}
               aria-hidden="true"
               className="fixed inset-0 z-[300] pointer-events-none select-none"
               initial={{ opacity: 0 }}
-              animate={{ opacity: isRevealing ? 0 : 1 }}
+              animate={{ opacity: isRevealing ? 0 : isBlurActive ? 1 : 0 }}
               exit={{ opacity: 0 }}
               transition={{
                 duration: lowEndMode ? 0.14 : isRevealing ? 0.38 : 0.27,
                 ease: [0.22, 1, 0.36, 1],
               }}
               style={{
-                ...(lowEndMode
+                ...(lowEndMode || prefersReducedMotion
                   ? {}
                   : {
                       backdropFilter: activeBackdrop,
                       WebkitBackdropFilter: activeBackdrop,
-                      transition: `backdrop-filter ${blurDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), -webkit-backdrop-filter ${blurDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), background 320ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                      willChange: 'opacity',
                     }),
                 background: darkMode
                   ? visualReadMode

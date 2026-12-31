@@ -3218,8 +3218,8 @@ html:not(.lenis) {
     rgba(241, 245, 249, 0.34) 55%,
     rgba(255, 255, 255, 0.44) 100%
   ) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.6) !important;
-  backdrop-filter: blur(22px) saturate(1.6) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.42) !important;
+  backdrop-filter: blur(14px) saturate(1.42) !important;
 }
 
 .dark .floating-gemini-tile.acrylic-glass-panel-minimized,
@@ -3230,23 +3230,18 @@ html:not(.lenis) {
     rgba(9, 14, 30, 0.34) 55%,
     rgba(14, 21, 40, 0.46) 100%
   ) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.6) !important;
-  backdrop-filter: blur(22px) saturate(1.6) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.45) !important;
+  backdrop-filter: blur(14px) saturate(1.45) !important;
 }
 
-/* During active size animations, pause hover glow/shadow transitions so width/height stays crisp */
+/* During active size animations, pause hover glow/shadow transitions cleanly without stripping glass textures */
 .floating-gemini-tile[data-size-animating="true"],
 .floating-gemini-tile[data-size-animating="true"]:hover {
   contain: layout style;
   transition: none !important;
 }
-.floating-gemini-tile[data-size-animating="true"]::before,
-.floating-gemini-tile[data-size-animating="true"]::after {
-  opacity: 0 !important;
-  transition: none !important;
-}
 
-/* Open Eclipse Agent chat window: Workspace Studio liquid-frost texture + zero-cascade GPU spotlight orb */
+/* Open Eclipse Agent chat window: full Workspace Studio liquid-frost texture + GPU-tuned 14px blur + zero-cascade orb */
 .eclipse-chat-window.acrylic-glass-panel {
   background: linear-gradient(
     180deg,
@@ -3254,8 +3249,8 @@ html:not(.lenis) {
     rgba(241, 245, 249, 0.34) 55%,
     rgba(255, 255, 255, 0.44) 100%
   ) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.6) !important;
-  backdrop-filter: blur(22px) saturate(1.6) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.42) !important;
+  backdrop-filter: blur(14px) saturate(1.42) !important;
   --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.25) * var(--glow-opacity-multiplier, 0.95) * 1.72) !important;
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.56) * var(--glow-opacity-multiplier, 0.95) * 1.52) !important;
   box-shadow:
@@ -3270,8 +3265,8 @@ html:not(.lenis) {
     rgba(9, 14, 30, 0.34) 55%,
     rgba(14, 21, 40, 0.46) 100%
   ) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.6) !important;
-  backdrop-filter: blur(22px) saturate(1.6) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.45) !important;
+  backdrop-filter: blur(14px) saturate(1.45) !important;
   --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.32) * var(--glow-opacity-multiplier, 0.95) * 1.72) !important;
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.69) * var(--glow-opacity-multiplier, 0.95) * 1.40) !important;
   box-shadow:
@@ -3329,54 +3324,17 @@ html:not(.lenis) {
 .dark .eclipse-spotlight-orb[data-orb-active="true"] {
   opacity: min(0.48, calc(var(--base-glow-spotlight, 0.32) * var(--glow-opacity-multiplier, 0.95) * 1.42));
 }
-/* During active popup/disappear or mode-resize animations, suspend per-frame backdrop-filter readbacks
-   so scale/opacity/width/height springs run on the GPU compositor at 60-120fps across Dashboard, Studio, and Aether-Note. */
+/* Promote active Eclipse motion/resize layers to compositor without stripping glass textures or clipping shadows */
 .floating-gemini-tile[data-motion-animating="true"],
 .floating-gemini-tile[data-size-animating="true"],
 .eclipse-motion-surface[data-motion-animating="true"],
 .eclipse-motion-surface[data-size-animating="true"] {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  contain: layout style paint !important;
+  contain: layout style !important;
   will-change: transform, opacity;
   transition: none !important;
 }
-.floating-gemini-tile[data-motion-animating="true"],
-.floating-gemini-tile[data-size-animating="true"],
-.eclipse-chat-window[data-motion-animating="true"].acrylic-glass-panel,
-.eclipse-chat-window[data-size-animating="true"].acrylic-glass-panel,
-.floating-gemini-tile.acrylic-glass-panel-minimized[data-motion-animating="true"],
-.eclipse-motion-surface.liquid-glass[data-motion-animating="true"]:not(.eclipse-chat-window) {
-  background: linear-gradient(
-    180deg,
-    rgba(248, 250, 252, 0.94) 0%,
-    rgba(241, 245, 249, 0.90) 55%,
-    rgba(248, 250, 252, 0.94) 100%
-  ) !important;
-}
-.dark .floating-gemini-tile[data-motion-animating="true"],
-.dark .floating-gemini-tile[data-size-animating="true"],
-.dark .eclipse-chat-window[data-motion-animating="true"].acrylic-glass-panel,
-.dark .eclipse-chat-window[data-size-animating="true"].acrylic-glass-panel,
-.dark .floating-gemini-tile.acrylic-glass-panel-minimized[data-motion-animating="true"],
-.dark .eclipse-motion-surface.liquid-glass[data-motion-animating="true"]:not(.eclipse-chat-window) {
-  background: linear-gradient(
-    180deg,
-    rgba(19, 28, 52, 0.92) 0%,
-    rgba(10, 15, 32, 0.90) 55%,
-    rgba(15, 22, 42, 0.93) 100%
-  ) !important;
-}
-.floating-gemini-tile[data-size-animating="true"]::before,
-.floating-gemini-tile[data-size-animating="true"]::after,
-.floating-gemini-tile[data-motion-animating="true"]::before,
-.floating-gemini-tile[data-motion-animating="true"]::after,
-.eclipse-motion-surface[data-motion-animating="true"]::before,
-.eclipse-motion-surface[data-motion-animating="true"]::after,
-.eclipse-motion-surface[data-motion-animating="true"] .liquidglass,
-.eclipse-chat-window[data-size-animating="true"] .liquidglass {
-  opacity: 0 !important;
-  transition: none !important;
+.eclipse-chat-window[data-size-animating="true"] {
+  will-change: width, height, transform;
 }
 .eclipse-chat-window[data-motion-animating="true"] .eclipse-spotlight-orb,
 .eclipse-chat-window[data-size-animating="true"] .eclipse-spotlight-orb {
@@ -3389,6 +3347,12 @@ html:not(.lenis) {
 .eclipse-chat-window[data-motion-animating="true"] .eclipse-scroll-surface,
 .eclipse-chat-window[data-size-animating="true"] .eclipse-scroll-surface {
   pointer-events: none;
+}
+
+/* During Studio/Note deck width collapse/expand springs, pause inner child CSS transitions so layout glides cleanly */
+[data-deck-resizing="true"],
+[data-deck-resizing="true"] * {
+  transition-property: none !important;
 }
 
 /* CSS-driven wide message layout prevents full thread React re-renders during horizontal <-> vertical switches */
@@ -4307,8 +4271,6 @@ html:not(.lenis) {
 
 [data-dock-animating="true"] * {
   transition: none !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
 }
 
 @media (max-width: 767px) {
