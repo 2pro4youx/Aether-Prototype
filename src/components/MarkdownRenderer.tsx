@@ -274,6 +274,28 @@ function sanitizeRenderedHtml(html: string): string {
   return doc.body.innerHTML;
 }
 
+const MAX_MARKDOWN_HTML_CACHE = 300;
+const markdownHtmlCache = new Map<string, string>();
+
+function readMarkdownHtmlCache(key: string): string | undefined {
+  const cached = markdownHtmlCache.get(key);
+  if (cached === undefined) return undefined;
+  // Refresh LRU recency
+  markdownHtmlCache.delete(key);
+  markdownHtmlCache.set(key, cached);
+  return cached;
+}
+
+function writeMarkdownHtmlCache(key: string, html: string): void {
+  if (markdownHtmlCache.size >= MAX_MARKDOWN_HTML_CACHE) {
+    const oldestKey = markdownHtmlCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      markdownHtmlCache.delete(oldestKey);
+    }
+  }
+  markdownHtmlCache.set(key, html);
+}
+
 export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
   content,
   darkMode = true,
@@ -299,6 +321,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
   }, []);
 
   const rawHtml = useMemo(() => {
+    const cacheKey = `${darkMode ? '1' : '0'}:${isUser ? '1' : '0'}:${content}`;
+    const cachedHtml = readMarkdownHtmlCache(cacheKey);
+    if (cachedHtml !== undefined) {
+      return cachedHtml;
+    }
+
     try {
       // Step 0: Pre-process and intercept raw AI JSON tool calls ONLY for assistant messages
       // (so user-pasted JSON snippets containing "action"/"thought" are never hijacked)
@@ -435,6 +463,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
         return mathInlines[i] || '';
       });
 
+      writeMarkdownHtmlCache(cacheKey, parsed);
       return parsed;
     } catch {
       return escapeHtml(content).replace(/\n/g, '<br />');

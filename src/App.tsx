@@ -10631,6 +10631,10 @@ export default function App() {
     ]
   );
 
+  const eclipseControlContextRef = useRef(eclipseControlContext);
+  eclipseControlContextRef.current = eclipseControlContext;
+  const getEclipseControlContext = useCallback(() => eclipseControlContextRef.current, []);
+
   const handleApplyEclipseAction = useCallback(
     async (proposal: EclipseProposedAction): Promise<{ ok: boolean; summary: string }> => {
       const p = proposal.payload || {};
@@ -13950,7 +13954,7 @@ export default function App() {
               }
               hasGeminiApiKey={hasGeminiApiKey}
               onOpenSettings={handleOpenSettingsFromAi}
-              eclipseControlContext={eclipseControlContext}
+              getEclipseControlContext={getEclipseControlContext}
               onExecuteEclipseAction={handleApplyEclipseAction}
               reminders={eclipseReminders}
               onCreateReminder={handleCreateEclipseReminder}

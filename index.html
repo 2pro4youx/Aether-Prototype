@@ -133,8 +133,11 @@
           if (tc) tc.setAttribute('content', bg);
 
           if ('serviceWorker' in navigator) {
+            var isViteDevHtml = Boolean(
+              document.querySelector('script[src*="/src/main.tsx"]')
+            );
             navigator.serviceWorker.getRegistrations().then(function (regs) {
-              var removedDevSw = false;
+              var removedSw = false;
               var tasks = [];
               for (var i = 0; i < regs.length; i++) {
                 var r = regs[i];
@@ -143,18 +146,22 @@
                   (r.waiting && r.waiting.scriptURL) ||
                   (r.installing && r.installing.scriptURL) ||
                   '';
-                if (url.indexOf('dev-sw') !== -1) {
-                  removedDevSw = true;
+                if (isViteDevHtml || url.indexOf('dev-sw') !== -1) {
+                  removedSw = true;
                   tasks.push(r.unregister());
                 }
               }
-              if (removedDevSw && 'caches' in window) {
+              if (removedSw && 'caches' in window) {
                 tasks.push(
                   caches.keys().then(function (keys) {
                     return Promise.all(
                       keys
                         .filter(function (k) {
-                          return k.indexOf('workbox') !== -1 || k.indexOf('vite-pwa') !== -1;
+                          return (
+                            k.indexOf('workbox') !== -1 ||
+                            k.indexOf('vite-pwa') !== -1 ||
+                            k.indexOf('precache') !== -1
+                          );
                         })
                         .map(function (k) {
                           return caches.delete(k);
@@ -163,12 +170,12 @@
                   })
                 );
               }
-              if (removedDevSw && tasks.length > 0) {
+              if (removedSw && tasks.length > 0) {
                 Promise.all(tasks).then(function () {
                   var ctrlUrl =
                     navigator.serviceWorker.controller &&
                     navigator.serviceWorker.controller.scriptURL;
-                  if (ctrlUrl && ctrlUrl.indexOf('dev-sw') !== -1) {
+                  if (ctrlUrl && (isViteDevHtml || ctrlUrl.indexOf('dev-sw') !== -1)) {
                     try {
                       if (!sessionStorage.getItem('aether_dev_sw_cleared_v1')) {
                         sessionStorage.setItem('aether_dev_sw_cleared_v1', '1');
@@ -385,10 +392,132 @@
     <div id="root"></div>
     <script>
       (function () {
-        var timer = window.setTimeout(function () {
+        var startedAt = Date.now();
+        var host = window.location.hostname || '';
+        var isLocalOrigin =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === '[::1]' ||
+          /\.local$/i.test(host) ||
+          window.location.protocol === 'file:';
+        var initialWaitMs = isLocalOrigin ? 18000 : 9500;
+        var maxWaitMs = isLocalOrigin ? 36000 : 18000;
+        var fatalBootError = '';
+        var timer = null;
+
+        function isAppMounted() {
           var mounted = document.documentElement.getAttribute('data-aether-mounted') === 'true';
           var rootEl = document.getElementById('root');
-          if (mounted && rootEl && rootEl.childElementCount > 0) return;
+          return Boolean(mounted && rootEl && rootEl.childElementCount > 0);
+        }
+
+        function cleanupWatchers() {
+          if (timer !== null) {
+            window.clearTimeout(timer);
+            timer = null;
+          }
+          window.removeEventListener('error', onBootError, true);
+          window.removeEventListener('unhandledrejection', onBootRejection);
+        }
+
+        function clearStaleCachesAndReload() {
+          try {
+            sessionStorage.removeItem('aether_boot_autoreload_v1');
+            sessionStorage.removeItem('aether_dev_sw_cleared_v1');
+          } catch (e) {}
+          var cleanup = [];
+          if ('serviceWorker' in navigator) {
+            cleanup.push(
+              navigator.serviceWorker
+                .getRegistrations()
+                .then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                })
+                .catch(function () {})
+            );
+          }
+          if ('caches' in window) {
+            cleanup.push(
+              caches
+                .keys()
+                .then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                })
+                .catch(function () {})
+            );
+          }
+          Promise.all(cleanup).finally(function () {
+            window.location.reload();
+          });
+        }
+
+        function showRecoveryFallback() {
+          cleanupWatchers();
+          document.documentElement.removeAttribute('data-skip-boot-loader');
+          var loader = document.getElementById('aether-boot-loader');
+          if (loader) loader.remove();
+          var rootEl = document.getElementById('root');
+          if (rootEl && rootEl.childElementCount === 0) {
+            var wrap = document.createElement('div');
+            wrap.style.cssText = 'min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;font-family:Plus Jakarta Sans,system-ui,sans-serif;';
+            if (fatalBootError) {
+              var msg = document.createElement('p');
+              msg.textContent = fatalBootError;
+              msg.style.cssText = 'max-width:420px;margin:0;font-size:12px;line-height:1.5;color:#94a3b8;';
+              wrap.appendChild(msg);
+            }
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = 'Reload Aether';
+            btn.style.cssText = 'padding:10px 20px;border-radius:12px;border:1px solid rgba(255,255,255,0.2);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:13px;font-weight:700;cursor:pointer;';
+            btn.onclick = clearStaleCachesAndReload;
+            wrap.appendChild(btn);
+            rootEl.appendChild(wrap);
+          }
+        }
+
+        function onBootError(ev) {
+          if (isAppMounted()) {
+            cleanupWatchers();
+            return;
+          }
+          var target = ev && ev.target;
+          if (target && target.tagName === 'SCRIPT' && target.src && target.src.indexOf('fonts.googleapis') === -1) {
+            fatalBootError = 'Failed to load ' + target.src.split('/').slice(-1)[0] + '. Check that the local server is running and reload.';
+          } else if (ev && ev.message) {
+            fatalBootError = String(ev.message);
+          }
+        }
+
+        function onBootRejection(ev) {
+          if (isAppMounted()) {
+            cleanupWatchers();
+            return;
+          }
+          var reason = ev && ev.reason;
+          if (reason && (reason.message || typeof reason === 'string')) {
+            fatalBootError = String(reason.message || reason);
+          }
+        }
+
+        window.addEventListener('error', onBootError, true);
+        window.addEventListener('unhandledrejection', onBootRejection);
+
+        function checkBootHealth() {
+          if (isAppMounted()) {
+            cleanupWatchers();
+            return;
+          }
+          var elapsed = Date.now() - startedAt;
+          // While local dev ESM transforms are still in flight and no fatal error occurred, keep waiting up to maxWaitMs
+          if (!fatalBootError && document.readyState === 'loading' && elapsed < maxWaitMs) {
+            timer = window.setTimeout(checkBootHealth, 4000);
+            return;
+          }
+          if (!fatalBootError && isLocalOrigin && elapsed < maxWaitMs) {
+            timer = window.setTimeout(checkBootHealth, 4500);
+            return;
+          }
 
           if ('serviceWorker' in navigator) {
             navigator.serviceWorker.getRegistrations().then(function (regs) {
@@ -396,34 +525,21 @@
             }).catch(function () {});
           }
 
-          try {
-            if (!sessionStorage.getItem('aether_boot_autoreload_v1')) {
-              sessionStorage.setItem('aether_boot_autoreload_v1', '1');
-              window.location.reload();
-              return;
-            }
-          } catch (e) {}
+          if (!fatalBootError) {
+            try {
+              if (!sessionStorage.getItem('aether_boot_autoreload_v1')) {
+                sessionStorage.setItem('aether_boot_autoreload_v1', '1');
+                window.location.reload();
+                return;
+              }
+            } catch (e) {}
+          }
 
-          document.documentElement.removeAttribute('data-skip-boot-loader');
-          var loader = document.getElementById('aether-boot-loader');
-          if (loader) loader.remove();
-          if (rootEl && rootEl.childElementCount === 0) {
-            var wrap = document.createElement('div');
-            wrap.style.cssText = 'min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:Plus Jakarta Sans,system-ui,sans-serif;';
-            var btn = document.createElement('button');
-            btn.type = 'button';
-            btn.textContent = 'Reload Aether';
-            btn.style.cssText = 'padding:10px 20px;border-radius:12px;border:1px solid rgba(255,255,255,0.2);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:13px;font-weight:700;cursor:pointer;';
-            btn.onclick = function () { window.location.reload(); };
-            wrap.appendChild(btn);
-            rootEl.appendChild(wrap);
-          }
-        }, 6500);
-        window.addEventListener('DOMContentLoaded', function () {
-          if (document.documentElement.getAttribute('data-aether-mounted') === 'true') {
-            window.clearTimeout(timer);
-          }
-        });
+          showRecoveryFallback();
+        }
+
+        timer = window.setTimeout(checkBootHealth, initialWaitMs);
+        window.addEventListener('aether-mounted', cleanupWatchers, { once: true });
       })();
     </script>
     <script type="module" src="/src/main.tsx"></script>

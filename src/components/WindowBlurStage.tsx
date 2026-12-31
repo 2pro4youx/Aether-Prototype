@@ -83,7 +83,14 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
     const isWorkspaceOpen = preset === 'workspace-open';
 
     let stageStyle: React.CSSProperties;
-    if (isOccluded || phase === 'idle') {
+    if (isOccluded) {
+      stageStyle = {
+        opacity: 0,
+        visibility: 'hidden',
+        pointerEvents: 'none',
+        transform: 'none',
+      };
+    } else if (phase === 'idle') {
       stageStyle = {
         opacity: 1,
         transform: 'none',

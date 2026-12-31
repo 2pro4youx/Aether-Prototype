@@ -518,9 +518,6 @@ html[data-aether-scrolling="true"] .aether-notebook-root .liquid-glass-tile::aft
 html[data-aether-scrolling="true"] .aether-notebook-root .liquid-glass-tile:hover::after,
 html[data-aether-scrolling="true"] .aether-notebook-root .liquid-glass-tile.glow-hover-active::after,
 html[data-aether-scrolling="true"] nav.liquid-glass::before,
-html[data-aether-scrolling="true"] .eclipse-chat-window::before,
-html[data-aether-scrolling="true"] .eclipse-chat-window::after,
-html[data-aether-scrolling="true"] .eclipse-chat-window:hover::after,
 html[data-aether-scrolling="true"] .eclipse-spotlight-orb,
 html[data-aether-scrolling="true"] .notebook-deck-orb,
 html[data-aether-scrolling="true"] .creator-studio-orb,
@@ -529,10 +526,7 @@ html[data-aether-scrolling="true"] .gemini-stage-glow-orb,
 html[data-aether-scrolling="true"] .glow-button > span::before,
 html[data-aether-scrolling="true"] .glow-button::before,
 html[data-aether-scrolling="true"] .glow-button::after,
-html[data-eclipse-scrolling="true"] .eclipse-chat-window::before,
-html[data-eclipse-scrolling="true"] .eclipse-chat-window::after,
-html[data-eclipse-scrolling="true"] .eclipse-chat-window:hover::after,
-html[data-eclipse-scrolling="true"] .eclipse-spotlight-orb {
+.eclipse-chat-window[data-eclipse-scrolling="true"] .eclipse-spotlight-orb {
   opacity: 0 !important;
   transition: opacity 0.48s cubic-bezier(0.45, 0, 0.55, 1) !important;
 }
@@ -549,9 +543,6 @@ html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]
 html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .aether-notebook-root .liquid-glass-tile:hover::after,
 html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .aether-notebook-root .liquid-glass-tile.glow-hover-active::after,
 html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) nav.liquid-glass::before,
-html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window::before,
-html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window::after,
-html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window:hover::after,
 html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-spotlight-orb,
 html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .notebook-deck-orb,
 html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .creator-studio-orb,
@@ -560,10 +551,7 @@ html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]
 html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .glow-button > span::before,
 html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .glow-button::before,
 html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .glow-button::after,
-html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window::before,
-html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window::after,
-html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-chat-window:hover::after,
-html[data-eclipse-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .eclipse-spotlight-orb {
+.eclipse-chat-window[data-eclipse-scroll-restoring="true"] .eclipse-spotlight-orb {
   transition: opacity 0.56s cubic-bezier(0.45, 0, 0.55, 1) !important;
 }
 
@@ -3154,17 +3142,14 @@ html:not(.lenis) {
   contain: layout style;
 }
 
-.floating-gemini-tile::before {
-  pointer-events: none;
-}
-
-.floating-gemini-tile:not(.liquid-glass-tile)::before {
-  transform: translateZ(0);
-}
-
-.floating-gemini-tile::after {
-  inset: 0 !important;
-  pointer-events: none;
+.floating-gemini-tile::before,
+.floating-gemini-tile::after,
+.eclipse-motion-surface::before,
+.eclipse-motion-surface::after,
+.eclipse-chat-window-backdrop::before,
+.eclipse-chat-window-backdrop::after {
+  content: none !important;
+  display: none !important;
 }
 
 .dark .floating-gemini-tile {
@@ -3182,14 +3167,16 @@ html:not(.lenis) {
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.69) * var(--glow-opacity-multiplier, 0.95) * 1.22) !important;
 }
 
-.floating-gemini-tile:hover {
-  box-shadow: 
-    0 12px 36px -6px rgba(0, 0, 0, 0.35),
-    0 0 24px -2px color-mix(in srgb, var(--palette-primary, #f59e0b) 30%, transparent) !important;
+.floating-gemini-tile.acrylic-glass-panel-minimized:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.68),
+    0 12px 34px -6px rgba(0, 0, 0, 0.30),
+    0 0 22px -2px color-mix(in srgb, var(--palette-primary, #f59e0b) 28%, transparent) !important;
 }
 
 /* Eliminate double-pass backdrop-filter on .liquidglass inside already-frosted .floating-gemini-tile (keeps specular rim shadow at 0 extra blur cost) */
-.floating-gemini-tile .liquidglass {
+.floating-gemini-tile .liquidglass,
+.eclipse-chat-window-backdrop .liquidglass {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   contain: strict;
@@ -3199,15 +3186,25 @@ html:not(.lenis) {
 /* Keep Eclipse's authentic Workspace Studio liquid frost texture unified across open, minimized, and edge-tucked states */
 .floating-gemini-tile.acrylic-glass-panel,
 .floating-gemini-tile.acrylic-glass-panel-minimized,
-.eclipse-motion-surface.liquid-glass {
+.eclipse-motion-surface.liquid-glass,
+.eclipse-chat-window-backdrop {
   contain: layout style;
   /* Never CSS-transition transform on Motion-driven Eclipse surfaces (prevents launch spring jitter/lag) */
   transition:
-    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 0.24s ease,
+    border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.22s ease,
     padding 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     color 0.2s ease !important;
+}
+
+/* Outer Eclipse shell owns sizing & scroll structure only (glass frost lives inside .eclipse-chat-window-backdrop for zero-lag GPU morphing) */
+.eclipse-chat-window {
+  contain: layout style;
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
 }
 
 .floating-gemini-tile.acrylic-glass-panel-minimized,
@@ -3236,61 +3233,58 @@ html:not(.lenis) {
 
 /* During active size animations, pause hover glow/shadow transitions cleanly without stripping glass textures */
 .floating-gemini-tile[data-size-animating="true"],
-.floating-gemini-tile[data-size-animating="true"]:hover {
+.floating-gemini-tile[data-size-animating="true"]:hover,
+.eclipse-chat-window[data-size-animating="true"] .eclipse-chat-window-backdrop {
   contain: layout style;
   transition: none !important;
 }
 
-/* Open Eclipse Agent chat window: full Workspace Studio liquid-frost texture + GPU-tuned 14px blur + zero-cascade orb */
-.eclipse-chat-window.acrylic-glass-panel {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.50) 0%,
-    rgba(241, 245, 249, 0.34) 55%,
-    rgba(255, 255, 255, 0.44) 100%
-  ) !important;
-  -webkit-backdrop-filter: blur(14px) saturate(1.42) !important;
-  backdrop-filter: blur(14px) saturate(1.42) !important;
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.25) * var(--glow-opacity-multiplier, 0.95) * 1.72) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.56) * var(--glow-opacity-multiplier, 0.95) * 1.52) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.58),
-    0 22px 54px -12px rgba(15, 23, 42, 0.18) !important;
+/* Open Eclipse Agent frosted glass backdrop layer: pin position absolute above unlayered .acrylic-glass-panel position:relative, preserve full liquid-frost texture + unclipped shadow + 14px blur */
+.eclipse-chat-window-backdrop,
+.eclipse-chat-window-backdrop.acrylic-glass-panel {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 0;
   contain: layout style;
-}
-.dark .eclipse-chat-window.acrylic-glass-panel {
-  background: linear-gradient(
-    180deg,
-    rgba(19, 28, 52, 0.44) 0%,
-    rgba(9, 14, 30, 0.34) 55%,
-    rgba(14, 21, 40, 0.46) 100%
-  ) !important;
-  -webkit-backdrop-filter: blur(14px) saturate(1.45) !important;
-  backdrop-filter: blur(14px) saturate(1.45) !important;
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.32) * var(--glow-opacity-multiplier, 0.95) * 1.72) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.69) * var(--glow-opacity-multiplier, 0.95) * 1.40) !important;
+  background-color: rgba(255, 255, 255, 0.42) !important;
+  background-image:
+    radial-gradient(ellipse at 18% 0%, rgba(255, 255, 255, 0.56) 0%, transparent 58%),
+    radial-gradient(ellipse at 86% 100%, color-mix(in srgb, var(--palette-primary, #38bdf8) 10%, transparent) 0%, transparent 62%),
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.54) 0%,
+      rgba(241, 245, 249, 0.36) 55%,
+      rgba(255, 255, 255, 0.46) 100%
+    ) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.42)) !important;
+  backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.42)) !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.20),
-    0 24px 60px -12px rgba(0, 0, 0, 0.72) !important;
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    inset 0 0 10px 2px rgba(255, 255, 255, 0.18),
+    0 22px 54px -12px rgba(15, 23, 42, 0.22),
+    0 6px 18px -4px rgba(15, 23, 42, 0.08) !important;
 }
-/* Disable heavy per-frame CSS variable cascade & masked ::before/::after gradient repaints on .eclipse-chat-window */
-.eclipse-chat-window::before {
-  display: none !important;
-}
-.eclipse-chat-window::after {
-  background: linear-gradient(
-    138deg,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 62%, var(--palette-accent, #ec4899)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 24%, transparent) 42%,
-    transparent 82%
-  ) !important;
-  transition: opacity 0.3s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.eclipse-chat-window:hover::after {
-  opacity: calc(var(--base-glow-border, 0.56) * var(--glow-opacity-multiplier, 0.95) * 0.62);
-}
-.dark .eclipse-chat-window:hover::after {
-  opacity: calc(var(--base-glow-border, 0.69) * var(--glow-opacity-multiplier, 0.95) * 0.65);
+.dark .eclipse-chat-window-backdrop,
+.dark .eclipse-chat-window-backdrop.acrylic-glass-panel {
+  position: absolute !important;
+  inset: 0 !important;
+  background-color: rgba(10, 16, 28, 0.48) !important;
+  background-image:
+    radial-gradient(ellipse at 20% 0%, rgba(255, 255, 255, 0.11) 0%, transparent 62%),
+    radial-gradient(ellipse at 85% 100%, color-mix(in srgb, var(--palette-primary, #38bdf8) 12%, transparent) 0%, transparent 64%),
+    linear-gradient(
+      180deg,
+      rgba(19, 28, 52, 0.52) 0%,
+      rgba(9, 14, 30, 0.42) 55%,
+      rgba(14, 21, 40, 0.54) 100%
+    ) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.45)) !important;
+  backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.45)) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 10px 2px rgba(255, 255, 255, 0.08),
+    0 24px 58px -12px rgba(0, 0, 0, 0.72),
+    0 8px 22px -4px rgba(0, 0, 0, 0.48) !important;
 }
 
 /* Dedicated zero-child GPU spotlight disc inside Eclipse (0 CSS-var inheritance, 0 backdrop-filter repaint) */
@@ -3324,23 +3318,66 @@ html:not(.lenis) {
 .dark .eclipse-spotlight-orb[data-orb-active="true"] {
   opacity: min(0.48, calc(var(--base-glow-spotlight, 0.32) * var(--glow-opacity-multiplier, 0.95) * 1.42));
 }
-/* Promote active Eclipse motion/resize layers to compositor without stripping glass textures or clipping shadows */
+/* Promote active Eclipse motion/resize layers to compositor; pause per-frame backdrop-filter readback strictly during the brief open/close/hide motion while keeping rich frosted acrylic textures & rims */
 .floating-gemini-tile[data-motion-animating="true"],
 .floating-gemini-tile[data-size-animating="true"],
 .eclipse-motion-surface[data-motion-animating="true"],
-.eclipse-motion-surface[data-size-animating="true"] {
-  contain: layout style !important;
+.eclipse-motion-surface[data-size-animating="true"],
+.eclipse-chat-window[data-size-animating="true"] .eclipse-chat-window-backdrop {
   will-change: transform, opacity;
   transition: none !important;
 }
-.eclipse-chat-window[data-size-animating="true"] {
-  will-change: width, height, transform;
+.floating-gemini-tile[data-motion-animating="true"],
+.eclipse-motion-surface.liquid-glass:not(.eclipse-chat-window)[data-motion-animating="true"] {
+  contain: layout paint style;
+}
+.eclipse-chat-window[data-motion-animating="true"] .eclipse-chat-window-backdrop,
+.eclipse-chat-window[data-motion-animating="true"] .eclipse-content-clip {
+  contain: layout paint style;
+}
+.eclipse-chat-window[data-motion-animating="true"] .eclipse-chat-window-backdrop,
+.eclipse-chat-window[data-motion-animating="true"] .eclipse-chat-window-backdrop.acrylic-glass-panel {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background-color: rgba(248, 250, 252, 0.78) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 14px 30px -10px rgba(15, 23, 42, 0.18) !important;
+  transition: none !important;
+}
+.dark .eclipse-chat-window[data-motion-animating="true"] .eclipse-chat-window-backdrop,
+.dark .eclipse-chat-window[data-motion-animating="true"] .eclipse-chat-window-backdrop.acrylic-glass-panel {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background-color: rgba(12, 18, 34, 0.78) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 16px 34px -10px rgba(0, 0, 0, 0.56) !important;
+  transition: none !important;
+}
+.floating-gemini-tile.acrylic-glass-panel-minimized[data-motion-animating="true"],
+.eclipse-motion-surface.liquid-glass:not(.eclipse-chat-window):not(.acrylic-glass-panel-minimized)[data-motion-animating="true"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: rgba(248, 250, 252, 0.84) !important;
+  transition: none !important;
+}
+.dark .floating-gemini-tile.acrylic-glass-panel-minimized[data-motion-animating="true"],
+.dark .eclipse-motion-surface.liquid-glass:not(.eclipse-chat-window):not(.acrylic-glass-panel-minimized)[data-motion-animating="true"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: rgba(14, 21, 40, 0.82) !important;
+  transition: none !important;
+}
+.eclipse-chat-window[data-size-animating="true"] .eclipse-content-clip {
+  will-change: clip-path;
 }
 .eclipse-chat-window[data-motion-animating="true"] .eclipse-spotlight-orb,
 .eclipse-chat-window[data-size-animating="true"] .eclipse-spotlight-orb {
   opacity: 0 !important;
   transition: none !important;
 }
+.eclipse-chat-window[data-motion-animating="true"] .gemini-prompt-dock,
 .eclipse-chat-window[data-size-animating="true"] .gemini-prompt-dock {
   transition: none !important;
 }
@@ -3371,14 +3408,15 @@ html:not(.lenis) {
   display: inline;
 }
 
-/* Dedicated GPU-composited scroll layer for Eclipse Agent (no ancestor mask-image flattening) */
+/* Dedicated scroll layer for Eclipse Agent with content-visibility virtualization for fast open/close */
 .eclipse-scroll-surface {
   contain: layout style paint;
   isolation: isolate;
   overflow-anchor: none;
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-  will-change: scroll-position;
+}
+.eclipse-scroll-surface .perf-virtual-msg {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }
 .eclipse-scroll-surface[data-eclipse-scrolling="true"] .perf-virtual-msg,
 .eclipse-scroll-surface[data-eclipse-scrolling="true"] .perf-virtual-msg * {
@@ -3386,7 +3424,7 @@ html:not(.lenis) {
   transition: none !important;
 }
 
-/* Pure GPU-composited idle voice waveform bar animation (zero JS RAF ticks) */
+/* On-demand voice waveform bar animation (rests quietly when disabled/idle so Chromium doesn't tick 60fps inside fixed glass) */
 @keyframes voiceWaveformBar {
   0%,
   100% {
@@ -3405,7 +3443,10 @@ html:not(.lenis) {
 
 .voice-waveform-bar {
   transform-origin: center center;
-  will-change: transform;
+  transform: scaleY(var(--wave-rest, 0.52));
+}
+.voice-mic-trigger:hover .voice-waveform-bar,
+.voice-mic-trigger[data-voice-active="true"] .voice-waveform-bar {
   animation: voiceWaveformBar var(--wave-dur, 2.6s) ease-in-out var(--wave-delay, 0s) infinite;
 }
 
@@ -3649,7 +3690,7 @@ html:not(.lenis) {
 }
 
 .workspace-studio-panel .liquidglass,
-.eclipse-chat-window .liquidglass,
+.eclipse-chat-window-backdrop .liquidglass,
 .floating-gemini-tile.acrylic-glass-panel-minimized .liquidglass {
   position: absolute;
   inset: 0;
@@ -3672,7 +3713,7 @@ html:not(.lenis) {
 }
 
 .dark .workspace-studio-panel .liquidglass,
-.dark .eclipse-chat-window .liquidglass,
+.dark .eclipse-chat-window-backdrop .liquidglass,
 .dark .floating-gemini-tile.acrylic-glass-panel-minimized .liquidglass {
   background-image: linear-gradient(
     135deg,
@@ -4715,6 +4756,7 @@ html[data-low-end-mode="true"] .liquid-glass-tile,
 html[data-low-end-mode="true"] .liquidglass,
 html[data-low-end-mode="true"] nav.liquid-glass,
 html[data-low-end-mode="true"] .floating-gemini-tile,
+html[data-low-end-mode="true"] .eclipse-chat-window-backdrop,
 html[data-low-end-mode="true"] .workspace-studio-panel,
 html[data-low-end-mode="true"] .onenote-sidebar-blur-veil,
 html[data-low-end-mode="true"] [class*="backdrop-blur"],
@@ -4802,12 +4844,14 @@ html[data-low-end-mode="true"].dark nav.liquid-glass {
 }
 
 html[data-low-end-mode="true"] .workspace-studio-panel,
-html[data-low-end-mode="true"] .floating-gemini-tile {
+html[data-low-end-mode="true"] .floating-gemini-tile,
+html[data-low-end-mode="true"] .eclipse-chat-window-backdrop.acrylic-glass-panel {
   background: rgba(255, 255, 255, 0.92) !important;
 }
 
 html[data-low-end-mode="true"].dark .workspace-studio-panel,
-html[data-low-end-mode="true"].dark .floating-gemini-tile {
+html[data-low-end-mode="true"].dark .floating-gemini-tile,
+html[data-low-end-mode="true"].dark .eclipse-chat-window-backdrop.acrylic-glass-panel {
   background: rgba(15, 23, 42, 0.9) !important;
 }
 

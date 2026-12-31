@@ -184,7 +184,16 @@ class RootErrorBoundary extends React.Component<
   }
 }
 
+try {
+  sessionStorage.removeItem('aether_boot_autoreload_v1');
+  sessionStorage.removeItem('aether_dev_sw_cleared_v1');
+} catch {
+  // Ignore sessionStorage restrictions
+}
 document.documentElement.setAttribute('data-aether-mounted', 'true');
+if (typeof window !== 'undefined') {
+  window.dispatchEvent(new CustomEvent('aether-mounted'));
+}
 createRoot(document.getElementById('root')!).render(
   <RootErrorBoundary>
     <App />

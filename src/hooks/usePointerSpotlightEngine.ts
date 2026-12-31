@@ -194,7 +194,9 @@ export function usePointerSpotlightEngine({
             el instanceof HTMLInputElement ||
             el.tagName === 'INPUT' ||
             el.tagName === 'TEXTAREA' ||
-            el.closest('.onenote-editor-canvas, .gemini-chat-canvas, .eclipse-scroll-surface, [data-eclipse-scroll="true"]')
+            el.closest(
+              '.onenote-editor-canvas, .gemini-chat-canvas, .eclipse-scroll-surface, [data-eclipse-scroll="true"], .floating-gemini-tile, .eclipse-chat-window, .eclipse-motion-surface, [data-motion-animating="true"], [data-size-animating="true"]'
+            )
           ) {
             return false;
           }
@@ -615,11 +617,14 @@ export function usePointerSpotlightEngine({
 
         const isDisallowed =
           rawTile.classList.contains('eclipse-chat-window') ||
+          rawTile.classList.contains('floating-gemini-tile') ||
+          rawTile.classList.contains('eclipse-motion-surface') ||
           rawTile.classList.contains('gemini-conv-tile') ||
           rawTile.classList.contains('notebook-deck-panel') ||
           rawTile.classList.contains('creation-frost-panel') ||
           rawTile.classList.contains('creator-studio-tile-disabled') ||
           rawTile.dataset.sizeAnimating === 'true' ||
+          rawTile.dataset.motionAnimating === 'true' ||
           rawTile.classList.contains('onenote-editor-canvas') ||
           rawTile.classList.contains('gemini-chat-canvas') ||
           (Boolean(
