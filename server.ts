@@ -330,6 +330,113 @@ function withAttemptTimeout<T>(promise: Promise<T>, ms: number, label: string): 
   });
 }
 
+async function withAbortableTimeout<T>(
+  runner: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+  label: string
+): Promise<T> {
+  const controller = new AbortController();
+  const safeMs = Math.max(5000, ms);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, safeMs);
+  try {
+    return await withAttemptTimeout(runner(controller.signal), safeMs + 250, label);
+  } catch (err: any) {
+    if (timedOut || err?.name === 'AbortError') {
+      const timeoutErr: any = new Error(`${label} timed out after ${Math.round(safeMs / 1000)}s`);
+      timeoutErr.status = 408;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function generateContentStreamCollected(
+  ai: GoogleGenAI,
+  params: { model: string; contents: any; config?: Record<string, any> },
+  maxTotalMs: number,
+  label: string
+): Promise<{
+  text: string;
+  candidates: any[];
+  groundingSources: GroundingWebSource[];
+}> {
+  const controller = new AbortController();
+  const safeTotalMs = Math.max(8000, maxTotalMs);
+  const idleChunkMs = Math.min(safeTotalMs, 75_000);
+  let abortReason = '';
+  let totalTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const armIdleTimer = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      abortReason = `${label} stalled without streaming output for ${Math.round(idleChunkMs / 1000)}s`;
+      controller.abort();
+    }, idleChunkMs);
+  };
+
+  totalTimer = setTimeout(() => {
+    abortReason = `${label} timed out after ${Math.round(safeTotalMs / 1000)}s`;
+    controller.abort();
+  }, safeTotalMs);
+  armIdleTimer();
+
+  try {
+    const cfgWithSignal: Record<string, any> = {
+      ...(params.config || {}),
+      abortSignal: controller.signal,
+    };
+    const stream = await ai.models.generateContentStream({
+      model: params.model,
+      contents: params.contents,
+      config: cfgWithSignal,
+    });
+
+    const textParts: string[] = [];
+    const collectedSources: GroundingWebSource[] = [];
+    const seenUris = new Set<string>();
+    let lastChunk: any = null;
+
+    for await (const chunk of stream) {
+      armIdleTimer();
+      lastChunk = chunk;
+      const piece = typeof chunk?.text === 'string' ? chunk.text : '';
+      if (piece) {
+        textParts.push(piece);
+      }
+      const chunkSources = extractGroundingSources(chunk);
+      for (const s of chunkSources) {
+        if (!s?.uri || seenUris.has(s.uri)) continue;
+        seenUris.add(s.uri);
+        collectedSources.push(s);
+      }
+    }
+
+    const fullText = textParts.join('');
+    return {
+      text: fullText,
+      candidates: lastChunk?.candidates || [],
+      groundingSources: collectedSources,
+    };
+  } catch (err: any) {
+    if (abortReason || err?.name === 'AbortError' || controller.signal.aborted) {
+      const timeoutErr: any = new Error(abortReason || `${label} timed out after ${Math.round(safeTotalMs / 1000)}s`);
+      timeoutErr.status = 408;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    if (totalTimer) clearTimeout(totalTimer);
+    if (idleTimer) clearTimeout(idleTimer);
+  }
+}
+
 function buildMultiTurnContents(
   history: unknown,
   currentParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>
@@ -648,17 +755,22 @@ async function callVertexExpressRest(
   model: string,
   contents: any,
   config?: Record<string, any>,
-  options?: { candidateModels?: string[]; timeoutMs?: number }
+  options?: { candidateModels?: string[]; timeoutMs?: number; overallBudgetMs?: number }
 ): Promise<{ text: string; modelUsed: string; groundingSources: GroundingWebSource[] }> {
   const mapped = mapServerModel(model);
   const models = options?.candidateModels?.length
     ? Array.from(new Set(options.candidateModels.map((m) => mapServerModel(m))))
     : buildServerCandidateModels(mapped);
-  const perAttemptMs = options?.timeoutMs ?? 115000;
+  const perAttemptMs = options?.timeoutMs ?? 120000;
+  const overallBudgetMs = options?.overallBudgetMs ?? Math.max(perAttemptMs + 45000, 185000);
+  const deadlineAt = Date.now() + overallBudgetMs;
   let primaryError: any = null;
   let lastError: any = null;
 
   for (let idx = 0; idx < models.length; idx++) {
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs < 8000) break;
+    const attemptBudgetMs = Math.min(perAttemptMs, remainingMs);
     const m = models[idx];
     const isStructuredTurns =
       Array.isArray(contents) &&
@@ -703,7 +815,7 @@ async function callVertexExpressRest(
 
     const sendVertex = async (payload: Record<string, any>) => {
       const ac = new AbortController();
-      const t = setTimeout(() => ac.abort(), perAttemptMs);
+      const t = setTimeout(() => ac.abort(), attemptBudgetMs);
       try {
         return await fetch(
           `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
@@ -759,7 +871,7 @@ async function callVertexExpressRest(
       }
     } catch (err: any) {
       lastError = err?.name === 'AbortError'
-        ? new Error(`Vertex model ${m} timed out after ${Math.round(perAttemptMs / 1000)}s`)
+        ? new Error(`Vertex model ${m} timed out after ${Math.round(attemptBudgetMs / 1000)}s`)
         : err instanceof Error
         ? err
         : new Error(String(err));
@@ -1254,8 +1366,13 @@ app.post('/api/gemini/chat', async (req, res) => {
 
     const finalContents = buildMultiTurnContents(history, contentsParts);
 
+    const chatRouteDeadline = Date.now() + (isExtendedModel || webSearchActive || isGemini4Model ? 190_000 : 120_000);
+
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
-      const vertexResult = await callVertexExpressRest(apiKey, targetModel, finalContents, config);
+      const vertexResult = await callVertexExpressRest(apiKey, targetModel, finalContents, config, {
+        timeoutMs: isExtendedModel || webSearchActive || isGemini4Model ? 120_000 : 75_000,
+        overallBudgetMs: Math.max(30_000, chatRouteDeadline - Date.now()),
+      });
       const replyWithSources = appendGroundingSourcesMarkdown(
         cleanGeminiReply(vertexResult.text),
         vertexResult.groundingSources
@@ -1315,14 +1432,18 @@ app.post('/api/gemini/chat', async (req, res) => {
     };
 
     for (let idx = 0; idx < candidateModels.length; idx++) {
+      const remainingRouteMs = chatRouteDeadline - Date.now();
+      if (remainingRouteMs < 8000) break;
       const m = candidateModels[idx];
       const isLegacy25 = m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite';
       const supportsHybridTools = m.startsWith('gemini-3') || m.startsWith('gemini-4');
-      const perAttemptTimeoutMs = isLegacy25
+      const isLongBudgetModel = isExtendedModel || webSearchActive || m.startsWith('gemini-4-');
+      const baseTimeoutMs = isLegacy25
         ? 12000
-        : isExtendedModel || webSearchActive
-        ? 95000
-        : 32000;
+        : isLongBudgetModel
+        ? 115000
+        : 55000;
+      const perAttemptTimeoutMs = Math.min(baseTimeoutMs, remainingRouteMs);
 
       const modelThinkingConfig = buildThinkingConfigForModel(m, Boolean(enableThinking));
       const baseCandidateCfg: Record<string, unknown> = {
@@ -1443,16 +1564,36 @@ app.post('/api/gemini/chat', async (req, res) => {
           continue;
         }
         try {
-          const attempt = await withAttemptTimeout(
-            ai.models.generateContent({
-              model: m,
-              contents: finalContents,
-              config: cfg,
-            }),
-            perAttemptTimeoutMs,
-            label
-          );
-          response = attempt;
+          if (!hasAnyTools) {
+            const streamed = await generateContentStreamCollected(
+              ai,
+              {
+                model: m,
+                contents: finalContents,
+                config: cfg,
+              },
+              perAttemptTimeoutMs,
+              label
+            );
+            response = {
+              text: streamed.text,
+              streamedText: streamed.text,
+              candidates: streamed.candidates,
+              groundingSources: streamed.groundingSources,
+            };
+          } else {
+            const attempt = await withAbortableTimeout(
+              (signal) =>
+                ai.models.generateContent({
+                  model: m,
+                  contents: finalContents,
+                  config: { ...cfg, abortSignal: signal },
+                }),
+              perAttemptTimeoutMs,
+              label
+            );
+            response = attempt;
+          }
           successfulModel = m;
           successfulCfg = cfg;
           usedToolsOnSuccess = hasAnyTools;
@@ -1573,31 +1714,38 @@ app.post('/api/gemini/chat', async (req, res) => {
       }
     }
 
-    // Extract clean non-thought text from candidate parts
+    // Extract clean non-thought text from streamed accumulation or candidate parts
     let rawReply = '';
-    const parts = response?.candidates?.[0]?.content?.parts || [];
-    if (parts.length > 0) {
-      const regularParts = parts.filter((p: any) => !p.thought && typeof p.text === 'string');
-      if (regularParts.length > 0) {
-        rawReply = regularParts.map((p: any) => p.text).join('\n\n').trim();
-      } else {
-        const textParts = parts.filter((p: any) => typeof p.text === 'string');
-        rawReply = textParts.map((p: any) => p.text).join('\n\n').trim();
+    if (typeof response?.streamedText === 'string' && response.streamedText.trim()) {
+      rawReply = response.streamedText.trim();
+    } else {
+      const parts = response?.candidates?.[0]?.content?.parts || [];
+      if (parts.length > 0) {
+        const regularParts = parts.filter((p: any) => !p.thought && typeof p.text === 'string');
+        if (regularParts.length > 0) {
+          rawReply = regularParts.map((p: any) => p.text).join('\n\n').trim();
+        } else {
+          const textParts = parts.filter((p: any) => typeof p.text === 'string');
+          rawReply = textParts.map((p: any) => p.text).join('\n\n').trim();
+        }
       }
-    }
 
-    if (!rawReply && response?.text) {
-      rawReply = response.text;
+      if (!rawReply && response?.text) {
+        rawReply = response.text;
+      }
     }
 
     if (!rawReply) {
       rawReply = 'No response generated from the model.';
     }
 
+    const streamedGroundingSources: GroundingWebSource[] = Array.isArray(response?.groundingSources)
+      ? response.groundingSources
+      : [];
     const modelGroundingSources = extractGroundingSources(response);
     const mergedSources: GroundingWebSource[] = [];
     const seenFinalUris = new Set<string>();
-    for (const s of [...modelGroundingSources, ...toolGroundingSources]) {
+    for (const s of [...streamedGroundingSources, ...modelGroundingSources, ...toolGroundingSources]) {
       if (!s?.uri || seenFinalUris.has(s.uri)) continue;
       seenFinalUris.add(s.uri);
       mergedSources.push(s);
@@ -2200,24 +2348,31 @@ async function generateWithModelFallback(
   options?: {
     candidateModels?: string[];
     perAttemptTimeoutMs?: number;
+    overallBudgetMs?: number;
     thinkingLevelOverride?: ThinkingLevel;
+    useStreamCollection?: boolean;
   }
 ) {
   const uniqueModels = options?.candidateModels?.length
     ? Array.from(new Set(options.candidateModels.map((m) => mapServerModel(m))))
     : buildServerCandidateModels(mapServerModel(preferredModel));
-  const perAttemptTimeoutMs = options?.perAttemptTimeoutMs ?? 115000;
+  const perAttemptTimeoutMs = options?.perAttemptTimeoutMs ?? 125000;
+  const overallBudgetMs = options?.overallBudgetMs ?? Math.max(perAttemptTimeoutMs + 60000, 220000);
+  const deadlineAt = Date.now() + overallBudgetMs;
+  const useStreamCollection = options?.useStreamCollection ?? true;
   let primaryError: any = null;
   let lastError: any = null;
 
   for (let idx = 0; idx < uniqueModels.length; idx++) {
+    const remainingBudgetMs = deadlineAt - Date.now();
+    if (remainingBudgetMs < 8000) break;
     const model = uniqueModels[idx];
     const perModelConfig: Record<string, any> = { ...(config || {}) };
     if (options?.thinkingLevelOverride && !perModelConfig.thinkingConfig) {
       if (model.startsWith('gemini-4-') || model === 'gemini-helium' || model.startsWith('gemini-3.')) {
         perModelConfig.thinkingConfig = {
           thinkingLevel:
-            model === 'gemini-3.5-flash-lite' || model === 'gemini-3.1-flash-lite'
+            model === 'gemini-3.5-flash-lite' || model === 'gemini-3.1-flash-lite' || model === 'gemini-4-hydrogen'
               ? ThinkingLevel.LOW
               : options.thinkingLevelOverride,
         };
@@ -2228,16 +2383,38 @@ async function generateWithModelFallback(
     }
 
     for (let attempt = 0; attempt < 2; attempt++) {
+      const attemptRemainingMs = deadlineAt - Date.now();
+      if (attemptRemainingMs < 8000) break;
+      const effectiveAttemptMs = Math.min(perAttemptTimeoutMs, attemptRemainingMs);
       try {
-        const response = await withAttemptTimeout(
-          ai.models.generateContent({
-            model,
-            contents,
-            config: perModelConfig,
-          }),
-          perAttemptTimeoutMs,
-          `Model ${model}`
-        );
+        let response: any;
+        if (useStreamCollection) {
+          const collected = await generateContentStreamCollected(
+            ai,
+            {
+              model,
+              contents,
+              config: perModelConfig,
+            },
+            effectiveAttemptMs,
+            `Model ${model}`
+          );
+          response = {
+            text: collected.text,
+            candidates: collected.candidates,
+          };
+        } else {
+          response = await withAbortableTimeout(
+            (signal) =>
+              ai.models.generateContent({
+                model,
+                contents,
+                config: { ...perModelConfig, abortSignal: signal },
+              }),
+            effectiveAttemptMs,
+            `Model ${model}`
+          );
+        }
         if (response && (response.text !== undefined || (response.candidates && response.candidates.length > 0))) {
           return { response, modelUsed: model };
         }
@@ -2257,7 +2434,7 @@ async function generateWithModelFallback(
           break;
         }
         // Timed-out model moves directly to next candidate instead of repeating a stalled attempt
-        if (status === 408 || msg.toLowerCase().includes('timed out')) {
+        if (status === 408 || msg.toLowerCase().includes('timed out') || msg.toLowerCase().includes('stalled')) {
           console.warn(`[Gemini Fallback] ${model} timed out; advancing to next available model.`);
           break;
         }
@@ -2276,9 +2453,34 @@ async function generateWithModelFallback(
 // Quick Study Synthesis Generator (Study Guide, FAQ, Briefing, Audio Overview script)
 app.post('/api/gemini/synthesize', async (req, res) => {
   try {
-    const { type: rawType, sources = [], title: rawTitle = 'Research Synthesis', model: requestedModel } = req.body;
+    const {
+      type: rawType,
+      sources = [],
+      title: rawTitle = 'Research Synthesis',
+      model: requestedModel,
+      weightage: rawWeightage,
+      partIndex: rawPartIndex,
+      totalParts: rawTotalParts,
+      continuationContext: rawContinuation,
+    } = req.body;
     const ALLOWED_SYNTHESIS_TYPES = new Set(['study_guide', 'briefing_doc', 'faq', 'audio_overview', 'topics_covered', 'module_notes']);
     const type = typeof rawType === 'string' && ALLOWED_SYNTHESIS_TYPES.has(rawType) ? rawType : 'study_guide';
+    const ALLOWED_WEIGHTAGES = new Set(['basic', 'concept', 'understanding']);
+    const weightage: 'basic' | 'concept' | 'understanding' =
+      typeof rawWeightage === 'string' && ALLOWED_WEIGHTAGES.has(rawWeightage)
+        ? (rawWeightage as 'basic' | 'concept' | 'understanding')
+        : 'basic';
+    const totalParts =
+      typeof rawTotalParts === 'number' && Number.isFinite(rawTotalParts)
+        ? Math.min(4, Math.max(1, Math.round(rawTotalParts)))
+        : 1;
+    const partIndex =
+      typeof rawPartIndex === 'number' && Number.isFinite(rawPartIndex)
+        ? Math.min(totalParts, Math.max(1, Math.round(rawPartIndex)))
+        : 1;
+    const continuationContext =
+      typeof rawContinuation === 'string' ? rawContinuation.trim().slice(0, 16_000) : '';
+
     const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, 120) || 'Research Synthesis' : 'Research Synthesis';
 
     if (!Array.isArray(sources) || sources.length === 0) {
@@ -2306,6 +2508,35 @@ app.post('/api/gemini/synthesize', async (req, res) => {
     }
     const combinedSources = sourceChunks.join('\n\n');
 
+    const supportsWeightage = type === 'module_notes' || type === 'briefing_doc';
+    const weightageDirective = supportsWeightage
+      ? weightage === 'understanding'
+        ? `\n[CONTENT DEPTH & WEIGHTAGE — "UNDERSTANDING" (~55 Pages Total Mastery Treatise)]:\n` +
+          `- Write an EXHAUSTIVE, MAXIMUM-DEPTH instructional treatise (~5,500–6,500 words for this installment alone).\n` +
+          `- Explain EVERY single idea thoroughly in complete, flowing explanatory **paragraphs** paired with **step-by-step logical/mathematical walkthroughs** (never compress explanations into terse 1-line bullets).\n` +
+          `- For every concept: state the formal definition -> explain the underlying intuition & concrete analogy -> trace step-by-step mechanics -> walk through at least 1 concrete worked example (with intermediate numbers/code/steps) -> highlight common misconceptions & edge cases -> include synthesis/comparison Markdown tables.\n`
+        : weightage === 'concept'
+        ? `\n[CONTENT DEPTH & WEIGHTAGE — "CONCEPT" (~30 Pages Conceptual Reference)]:\n` +
+          `- Write an EXPANDED, DEEPLY CONCEPTUAL reference (~4,500–5,800 words for this installment).\n` +
+          `- Go substantially beyond high-level summaries: unpack internal mechanisms, causal relationships ("why and how"), edge cases, comparative trade-offs, formal definitions, derivations/equations, and illustrative examples.\n`
+        : `\n[CONTENT DEPTH & WEIGHTAGE — "BASIC" (~15 Pages Standard Reference)]:\n` +
+          `- Deliver a balanced, high-clarity synthesis (~4,000–5,200 words) covering key definitions, core explanations, structured tables, and main takeaways cleanly.\n`
+      : '';
+
+    const partSegmentDirective =
+      supportsWeightage && totalParts > 1
+        ? partIndex === 1
+          ? `\n[MULTI-PART EDITION — WRITING PART 1 OF ${totalParts}]:\n` +
+            `- First include a concise \`# Master Document Roadmap\` mapping ALL topics/chapters across ALL ${boundedSources.length} sources evenly into ${totalParts} balanced parts (Part 1 through Part ${totalParts}).\n` +
+            `- Then write **ONLY PART 1** (the first ~1/${totalParts} of the chapters/topics) at full ${weightage.toUpperCase()} depth.\n` +
+            `- STOP cleanly after finishing Part 1's chapters so subsequent calls continue Part 2 seamlessly without repeating anything.\n`
+          : `\n[MULTI-PART EDITION — CONTINUING PART ${partIndex} OF ${totalParts}]:\n` +
+            `- Continue the exact ongoing document seamlessly starting at the NEXT untouched chapter/topic in Part ${partIndex} of ${totalParts}.\n` +
+            `- DO NOT repeat the cover title, Roadmap, Introduction, or any chapter/topic already covered below.\n` +
+            `- Write ONLY Part ${partIndex} at full ${weightage.toUpperCase()} depth${partIndex === totalParts ? ', closing cleanly with final cross-topic comparative synthesis & mastery summary tables' : ' so subsequent parts can continue cleanly'}.\n` +
+            (continuationContext ? `\n[ALREADY COVERED SECTIONS & TRAILING CONTEXT — DO NOT REPEAT]:\n${continuationContext}\n` : '')
+        : '';
+
     let synthesisPrompt = '';
     switch (type) {
       case 'module_notes':
@@ -2313,7 +2544,9 @@ app.post('/api/gemini/synthesize', async (req, res) => {
           `1. **SCAN EVERY SOURCE COMPLETELY**: Process every source provided below—do not skip any document.\n` +
           `2. **BOOKISH FIDELITY VS. ABSTRACTED EXPANSION**: Where source wording already gives thorough, formal textbook/bookish precision, preserve that rigorous bookish language and definitions cleanly. Where concepts are overly abstracted, compressed, or bullet-terse, generate deep, detailed pedagogical explanations in crisp note style.\n` +
           `3. **CROSS-SOURCE DEDUPLICATION & MERGE**: Compare topics, definitions, formulas, and facts across all documents; remove repeated/duplicate material and merge complementary insights into ONE authoritative explanation per topic.\n` +
-          `4. **TOPIC-BY-TOPIC MARKDOWN OUTPUT**: Sequence the output logically using top-level module headings (## Topic 1: ..., ## Topic 2: ..., ### Subtopics, comparison tables, KaTeX formulas $...$/$$...$$) so the user can study each topic sequentially in Aether Studio OR send directly into ordered Aether-Note Section & Pages:`;
+          `4. **TOPIC-BY-TOPIC MARKDOWN OUTPUT**: Sequence the output logically using top-level module headings (# Chapter / ## Topic N: ..., ### Subtopics, comparison tables, KaTeX formulas $...$/$$...$$) so the user can study each topic sequentially in Aether Studio OR send directly into ordered Aether-Note Section & Pages:` +
+          weightageDirective +
+          partSegmentDirective;
         break;
       case 'study_guide':
         synthesisPrompt =
@@ -2328,7 +2561,9 @@ app.post('/api/gemini/synthesize', async (req, res) => {
           `Generate an exhaustive, publication-grade Google NotebookLM Reference Briefing Document designed for formatted book PDF export covering EVERY SINGLE PORTION across ALL ${boundedSources.length} provided sources:\n` +
           `1. **100% PORTION COVERAGE (ZERO OMISSIONS)**: Audit every document thoroughly and ensure every chapter, section, theory, technical mechanism, quantitative example, edge case, and takeaway across all sources is covered completely.\n` +
           `2. **NOTEBOOKLM BOOK HIERARCHY**: Structure cleanly into numbered chapters using single-hash headings (\`# Chapter 1: ...\`, \`# Chapter 2: ...\`, etc. so the Table of Contents indexes every chapter cleanly), \`##\` concept sections, and \`###\` deep dives.\n` +
-          `3. **TABLES, CALLOUTS & FORMATTING**: Include crisp Markdown comparison/reference tables (\`| Column | ...\`), \`> **Key Principle:** ...\` blockquote callout boxes for critical takeaways, monospace code/worked-example blocks where appropriate, and clean inline **bold** emphasis:`;
+          `3. **TABLES, CALLOUTS & FORMATTING**: Include crisp Markdown comparison/reference tables (\`| Column | ...\`), \`> **Key Principle:** ...\` blockquote callout boxes for critical takeaways, monospace code/worked-example blocks where appropriate, and clean inline **bold** emphasis:` +
+          weightageDirective +
+          partSegmentDirective;
         break;
       case 'faq':
         synthesisPrompt = `Generate an exhaustive, deeply explained Frequently Asked Questions (FAQ) guide (8-12 high-value questions) thoroughly answering every critical conceptual, technical, and practical question raised by these sources, with rich multi-paragraph answers, definitions, examples, and source-grounded citations:`;
@@ -2349,7 +2584,9 @@ app.post('/api/gemini/synthesize', async (req, res) => {
     }
 
     const synthesisSystemInstruction =
-      'You are an elite Google NotebookLM-caliber academic research synthesizer. Produce exhaustive, deeply informative, publication-grade Markdown study documents grounded faithfully in the provided sources. Never return thin 5-bullet summaries—extract exact mechanisms, terminology, structured hierarchy (##, ###, ####), tables, formulas, and concrete source details.';
+      supportsWeightage && weightage === 'understanding'
+        ? 'You are an elite textbook author and Google NotebookLM academic synthesizer writing in MAXIMUM DEPTH Understanding mode. Deliver rich, exhaustive multi-paragraph explanations, step-by-step walkthroughs, worked examples with concrete steps, formulas, edge cases, and reference tables—never abbreviate, rush, or summarize prematurely.'
+        : 'You are an elite Google NotebookLM-caliber academic research synthesizer. Produce exhaustive, deeply informative, publication-grade Markdown study documents grounded faithfully in the provided sources. Never return thin 5-bullet summaries—extract exact mechanisms, terminology, structured hierarchy (##, ###, ####), tables, formulas, and concrete source details.';
 
     const outputTypeLabel =
       type === 'module_notes' ? 'ESSENTIAL NOTES' : type.replace('_', ' ').toUpperCase();
@@ -2357,6 +2594,9 @@ app.post('/api/gemini/synthesize', async (req, res) => {
     const primaryModel = mapServerModel(requestedModel || 'gemini-3.5-flash-lite');
     const candidateModels = buildBestAvailableSynthesisModels(primaryModel, type);
     const isHeavySynthesis = type === 'module_notes' || type === 'study_guide' || type === 'briefing_doc';
+    const isExpandedWeightage = supportsWeightage && (weightage === 'concept' || weightage === 'understanding');
+    const perPartTimeoutMs = isExpandedWeightage ? 185000 : isHeavySynthesis ? 150000 : 105000;
+    const synthBudgetMs = isExpandedWeightage ? 275000 : isHeavySynthesis ? 240000 : 145000;
 
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
       const vertexResult = await callVertexExpressRest(
@@ -2365,11 +2605,19 @@ app.post('/api/gemini/synthesize', async (req, res) => {
         `${synthesisPrompt}\n\n${combinedSources}`,
         {
           systemInstruction: synthesisSystemInstruction,
-          ...(isHeavySynthesis ? { thinkingConfig: { thinkingLevel: 'MEDIUM' } } : {}),
+          ...(isHeavySynthesis
+            ? {
+                thinkingConfig: {
+                  thinkingLevel:
+                    primaryModel === 'gemini-4-argon' || primaryModel === 'gemini-4-neon' ? 'MEDIUM' : 'LOW',
+                },
+              }
+            : {}),
         },
         {
           candidateModels,
-          timeoutMs: isHeavySynthesis ? 115000 : 85000,
+          timeoutMs: perPartTimeoutMs,
+          overallBudgetMs: synthBudgetMs,
         }
       );
       return res.json({
@@ -2390,11 +2638,16 @@ app.post('/api/gemini/synthesize', async (req, res) => {
       `${synthesisPrompt}\n\n${combinedSources}`,
       {
         systemInstruction: synthesisSystemInstruction,
+        ...(isExpandedWeightage && !primaryModel.startsWith('gemini-4-') ? { maxOutputTokens: 32768 } : {}),
       },
       {
         candidateModels,
-        perAttemptTimeoutMs: isHeavySynthesis ? 115000 : 85000,
-        thinkingLevelOverride: isHeavySynthesis ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW,
+        perAttemptTimeoutMs: perPartTimeoutMs,
+        overallBudgetMs: synthBudgetMs,
+        thinkingLevelOverride:
+          isHeavySynthesis && (primaryModel === 'gemini-4-argon' || primaryModel === 'gemini-4-neon')
+            ? ThinkingLevel.MEDIUM
+            : ThinkingLevel.LOW,
       }
     );
 
@@ -2615,7 +2868,12 @@ app.post('/api/gemini/faq', async (req, res) => {
 
     let rawText = '';
     let modelUsed = primaryModel;
-    const timeoutMs = selectedTypes.includes('coding') || questionCount >= 10 ? 145_000 : 105_000;
+    const timeoutMs = selectedTypes.includes('coding') || questionCount >= 10 ? 140_000 : 105_000;
+    const faqBudgetMs = 185_000;
+    const faqThinkingLevel =
+      primaryModel === 'gemini-4-argon' || primaryModel === 'gemini-4-neon'
+        ? ThinkingLevel.MEDIUM
+        : ThinkingLevel.LOW;
 
     const parseFaqQuestionsRaw = (text: string): Array<Record<string, any>> => {
       const stripped = String(text || '')
@@ -2721,11 +2979,12 @@ app.post('/api/gemini/faq', async (req, res) => {
             responseMimeType: 'application/json',
             responseSchema: faqSchema,
             maxOutputTokens: 24576,
-            thinkingConfig: { thinkingLevel: 'MEDIUM' },
+            thinkingConfig: { thinkingLevel: faqThinkingLevel === ThinkingLevel.MEDIUM ? 'MEDIUM' : 'LOW' },
           },
           {
             candidateModels: modelList,
             timeoutMs,
+            overallBudgetMs: faqBudgetMs,
           }
         );
       }
@@ -2746,7 +3005,8 @@ app.post('/api/gemini/faq', async (req, res) => {
         {
           candidateModels: modelList,
           perAttemptTimeoutMs: timeoutMs,
-          thinkingLevelOverride: ThinkingLevel.MEDIUM,
+          overallBudgetMs: faqBudgetMs,
+          thinkingLevelOverride: faqThinkingLevel,
         }
       );
       return {
@@ -3128,11 +3388,16 @@ app.post('/api/gemini/decode-exam-schedule', async (req, res) => {
 
     for (const modelName of candidateModels) {
       try {
-        response = await ai.models.generateContent({
-          model: modelName,
-          contents,
-          config,
-        });
+        response = await withAbortableTimeout(
+          (signal) =>
+            ai.models.generateContent({
+              model: modelName,
+              contents,
+              config: { ...config, abortSignal: signal },
+            }),
+          65_000,
+          `Exam decoder ${modelName}`
+        );
         modelUsed = modelName;
         break;
       } catch (err: any) {
@@ -3335,16 +3600,21 @@ app.post('/api/gemini/decode-timetable', async (req, res) => {
         ...baseConfig,
         mediaResolution: MediaResolution.MEDIA_RESOLUTION_HIGH,
         ...(modelName === 'gemini-4-hydrogen'
-          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
           : {}),
       };
 
       try {
-        response = await ai.models.generateContent({
-          model: modelName,
-          contents,
-          config: richConfig,
-        });
+        response = await withAbortableTimeout(
+          (signal) =>
+            ai.models.generateContent({
+              model: modelName,
+              contents,
+              config: { ...richConfig, abortSignal: signal },
+            }),
+          85_000,
+          `Timetable decoder ${modelName}`
+        );
         modelUsed = modelName;
         break;
       } catch (err: any) {
@@ -3357,11 +3627,16 @@ app.post('/api/gemini/decode-timetable', async (req, res) => {
         // Retry same model with plain baseConfig if mediaResolution/thinkingConfig isn't supported on that endpoint
         if (status === 400 || msg.toLowerCase().includes('resolution') || msg.toLowerCase().includes('thinking')) {
           try {
-            response = await ai.models.generateContent({
-              model: modelName,
-              contents,
-              config: baseConfig,
-            });
+            response = await withAbortableTimeout(
+              (signal) =>
+                ai.models.generateContent({
+                  model: modelName,
+                  contents,
+                  config: { ...baseConfig, abortSignal: signal },
+                }),
+              65_000,
+              `Timetable fallback ${modelName}`
+            );
             modelUsed = modelName;
             break;
           } catch (fallbackErr: any) {
@@ -3979,9 +4254,11 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on port ${PORT}`);
   });
+  httpServer.requestTimeout = 480_000;
+  httpServer.keepAliveTimeout = 65_000;
 }
 
 startServer().catch((err) => {

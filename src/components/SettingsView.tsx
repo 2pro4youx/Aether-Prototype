@@ -5964,7 +5964,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       )}
       </div>
 
-      {/* Legal Policies & Downloadable Logo */}
+      {/* Legal Policies */}
       <div className="p-3.5 md:p-4 rounded-2xl liquid-glass overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <img
@@ -5974,10 +5974,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           />
           <div className="min-w-0">
             <p className={`text-xs font-bold truncate ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
-              Legal Policies &amp; Official Brand Logo
+              Legal Policies
             </p>
             <p className={`text-[11px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-              Privacy Policy, Terms &amp; Conditions, and vector/PNG Aether emblem downloads
+              Review Aether Privacy Policy and Terms &amp; Conditions
             </p>
           </div>
         </div>
@@ -6006,32 +6006,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             <FileText className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
             <span>Terms</span>
           </button>
-          <a
-            href="/aether-logo.svg"
-            download="aether-logo.svg"
-            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 cursor-pointer ${
-              darkMode
-                ? 'bg-white/5 hover:bg-white/10 text-slate-200 border-white/12'
-                : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-200'
-            }`}
-            title="Download Aether vector logo (.SVG)"
-          >
-            <Download className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-            <span>Logo .SVG</span>
-          </a>
-          <a
-            href="/pwa-512x512.png"
-            download="aether-logo-512x512.png"
-            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 cursor-pointer ${
-              darkMode
-                ? 'bg-white/5 hover:bg-white/10 text-slate-200 border-white/12'
-                : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-200'
-            }`}
-            title="Download Aether high-res logo (.PNG)"
-          >
-            <Download className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-            <span>Logo .PNG</span>
-          </a>
         </div>
       </div>
 

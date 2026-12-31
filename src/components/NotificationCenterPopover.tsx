@@ -116,14 +116,14 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
   {
     id: 'chg-dec31-v277-new-year-eclipse-perf-glow',
     tag: 'v2.77 Update',
-    title: '15s Eclipse New Year Celebration, Smooth Agent Transitions & Stationary Studio Glow',
+    title: '15s Eclipse New Year, Studio Weightage (15p/30p/55p), QnA Ask Eclipse & Source Links',
     summary:
-      'Update (v2.77): rings in January 1 with an Eclipse-themed 15-second startup and midnight-rollover celebration (syzygy totality, diamond-ring flare, Golden New Year Moon & 60fps fireworks), eliminates Eclipse open/view-mode/minimize/workspace lag while restoring textured surfaces, fixes local boot hangs, and keeps Workspaces Studio pointer glow tracking smoothly even when your cursor stays still.',
+      'Update (v2.77): choose Basic (~15p), Concept (~30p), or Understanding (~55p) depth when generating Essential Notes & Briefing Docs, cancel active runs with Stop controls, fixes QnA generation with an Ask Eclipse button, makes agent source tags clickable to open documents directly, adds standalone /privacy.html, /terms.html & downloadable logos, rings in January 1 with a 15-second Eclipse show, and polishes Eclipse & Workspaces Studio motion.',
     changes: [
-      '15-Second Eclipse New Year Celebration: Automatically plays at app launch throughout January 1 and erupts live right at 12:00 AM on Jan 1 with lunar-solar syzygy alignment, diamond-ring totality, Golden Moon crown, and DPR-aware 60fps fireworks (with Skip & Low-End Mode tuning)',
-      'Lag-Free Eclipse Agent & Restored Texture: Fixed Eclipse anchoring displacement and heavy compositor stutter across open, close, view-mode resize, hide/minimize, and workspace switching while restoring its subtle textured surface',
-      'Local Boot Stability: Resolved local development startup stalls that could linger on the loading screen before hydration',
-      'Stationary Cursor Glow in Workspaces Studio: Synced continuous frame spotlight tracking during Workspaces Studio slide-in/out animations so hover glow glides seamlessly even with a stationary pointer',
+      'Content Weightage Depth Selector: Choose Basic (~15 pages, ±5 SD), Concept (~30 pages), or Understanding (~55 pages, multi-paragraph & step-by-step worked examples) for Essential Notes and Briefing Docs',
+      'Studio Generator Stop Controls, QnA Fix & Ask Eclipse: Cancel active synthesis or FAQ runs cleanly, generate full QnA sets reliably, and tap Ask Eclipse per question to open Eclipse directly',
+      'Clickable Tagged Source Links: Clicking cited source tags or chips across Eclipse, Gemini Workspace, and Aether Studio opens the referenced document immediately',
+      '15-Second Eclipse New Year, Standalone Legal Pages & Logo Downloads: Jan 1 & 12:00 AM celebration choreography, /privacy.html & /terms.html routes, .SVG/.PNG logo downloads in Settings, lag-free Eclipse transitions, and continuous stationary cursor glow in Workspaces Studio',
     ],
     dateLabel: 'Dec 31, 2026',
   },

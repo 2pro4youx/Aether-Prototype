@@ -126,6 +126,7 @@ import {
   scheduleWorkspaceViewMemoryFlush,
   SavedStudioGeneratedItem,
   StudioGeneratorKind,
+  SynthesisWeightage,
 } from '../utils/workspaceViewMemory';
 
 interface NotebookLMViewProps {
@@ -940,6 +941,19 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [isLoading, setIsLoading] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [activeSynthesisKind, setActiveSynthesisKind] = useState<StudioGeneratorKind | null>(null);
+  const [synthesisProgressLabel, setSynthesisProgressLabel] = useState<string>('');
+  const [weightagePickerTarget, setWeightagePickerTarget] = useState<'module_notes' | 'briefing_doc' | null>(null);
+  const [selectedWeightage, setSelectedWeightage] = useState<SynthesisWeightage>(() => {
+    try {
+      const saved = localStorage.getItem('aether_studio_weightage_v1');
+      if (saved === 'basic' || saved === 'concept' || saved === 'understanding') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'basic';
+  });
   const studioAbortRef = useRef<AbortController | null>(null);
 
   const pendingPromptIdRef = useRef<string | null>(null);
@@ -1608,6 +1622,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         e.preventDefault();
         e.stopPropagation();
         setFaqModalState((prev) => ({ ...prev, isOpen: false }));
+      } else if (weightagePickerTarget) {
+        e.preventDefault();
+        e.stopPropagation();
+        setWeightagePickerTarget(null);
       } else if (studioOutput) {
         e.preventDefault();
         e.stopPropagation();
@@ -1620,7 +1638,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [viewingAttachment, previewSource, faqModalState.isOpen, studioOutput, showAddSourceModal]);
+  }, [viewingAttachment, previewSource, faqModalState.isOpen, weightagePickerTarget, studioOutput, showAddSourceModal]);
 
   // Attached files state (images, pdfs, txt, md, csv, code)
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -2471,6 +2489,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       title: string;
       content: string;
       type?: StudioGeneratorKind;
+      weightage?: SynthesisWeightage;
       sourceNames?: string[];
       modelUsed?: string;
     }): ChatAttachment => {
@@ -2489,13 +2508,19 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           .replace(/\.(pdf|docx?|pptx?|xlsx?|txt|md|csv)$/i, '')
           .trim() || 'Reference Briefing';
       const wordCount = item.content.trim().split(/\s+/).filter(Boolean).length;
+      const weightageTag =
+        item.weightage === 'understanding'
+          ? 'Understanding Depth Edition'
+          : item.weightage === 'concept'
+          ? 'Concept Depth Edition'
+          : 'Comprehensive Reference Edition';
 
       return buildTextPdfAttachment(cleanedTitle, item.content, 0, {
         subtitle: subtitleByType[kind],
         metadataLines: [
           { label: 'Edition', value: 'Aether Reference Manual (v2.77)' },
           { label: 'Format', value: subtitleByType[kind] },
-          { label: 'Scope', value: `${wordCount.toLocaleString()} Words · Comprehensive Reference Edition` },
+          { label: 'Scope', value: `${wordCount.toLocaleString()} Words · ${weightageTag}` },
           {
             label: 'Date',
             value: new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }),
@@ -2524,7 +2549,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   }, []);
 
   const handleStudioAction = async (
-    type: StudioGeneratorKind
+    type: StudioGeneratorKind,
+    weightageOverride?: SynthesisWeightage
   ) => {
     if (type === 'audio_overview') {
       return;
@@ -2558,6 +2584,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       return;
     }
 
+    if ((type === 'module_notes' || type === 'briefing_doc') && !weightageOverride) {
+      setWeightagePickerTarget(type);
+      return;
+    }
+
+    const effectiveWeightage: SynthesisWeightage | undefined =
+      type === 'module_notes' || type === 'briefing_doc'
+        ? weightageOverride || selectedWeightage
+        : undefined;
+
     if (selectedSources.length > 0) {
       onTouchSources?.(selectedSources.map((s) => s.id));
     }
@@ -2566,6 +2602,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     studioAbortRef.current = controller;
     setIsSynthesizing(true);
     setActiveSynthesisKind(type);
+    setSynthesisProgressLabel('');
     try {
       const studioSourceBudget =
         type === 'module_notes' || type === 'study_guide' || type === 'briefing_doc' ? 180_000 : 220_000;
@@ -2579,7 +2616,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         sources: packedStudioSources,
         title: workspaceName?.trim() || effectiveGroundingSources[0]?.title || 'Research Synthesis',
         model: selectedModel,
+        weightage: effectiveWeightage,
         signal: controller.signal,
+        onProgress: (label) => setSynthesisProgressLabel(label),
       });
       if (controller.signal.aborted) return;
 
@@ -2589,6 +2628,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               title: data.title,
               content: data.content,
               type,
+              weightage: effectiveWeightage,
               sourceNames,
               modelUsed: data.modelUsed,
             })
@@ -2597,6 +2637,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       const newSavedItem: SavedStudioGeneratedItem = {
         id: `studio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         type,
+        ...(effectiveWeightage ? { weightage: effectiveWeightage } : {}),
         title: data.title,
         content: data.content,
         createdAt: Date.now(),
@@ -2633,6 +2674,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       }
       setIsSynthesizing(false);
       setActiveSynthesisKind(null);
+      setSynthesisProgressLabel('');
     }
   };
 
@@ -2643,6 +2685,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     }
     setIsSynthesizing(false);
     setActiveSynthesisKind(null);
+    setSynthesisProgressLabel('');
   }, []);
 
   const handleSaveStudioToSources = () => {
@@ -4598,17 +4641,18 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   <div className="flex items-center gap-2 min-w-0">
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                     <span className="truncate">
-                      Synthesizing{' '}
-                      {activeSynthesisKind === 'module_notes'
-                        ? 'Essential Notes'
-                        : activeSynthesisKind === 'briefing_doc'
-                        ? 'Briefing Doc'
-                        : activeSynthesisKind === 'study_guide'
-                        ? 'Study Guide'
-                        : activeSynthesisKind === 'topics_covered'
-                        ? 'Topics Covered'
-                        : 'document'}
-                      ...
+                      {synthesisProgressLabel ||
+                        `Synthesizing ${
+                          activeSynthesisKind === 'module_notes'
+                            ? 'Essential Notes'
+                            : activeSynthesisKind === 'briefing_doc'
+                            ? 'Briefing Doc'
+                            : activeSynthesisKind === 'study_guide'
+                            ? 'Study Guide'
+                            : activeSynthesisKind === 'topics_covered'
+                            ? 'Topics Covered'
+                            : 'document'
+                        }...`}
                     </span>
                   </div>
                   <button
@@ -4755,6 +4799,15 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                             </p>
                             <p className={`text-[9.5px] mt-1 font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                               {wordCount.toLocaleString()} words
+                              {item.weightage
+                                ? ` · ${
+                                    item.weightage === 'understanding'
+                                      ? 'Understanding'
+                                      : item.weightage === 'concept'
+                                      ? 'Concept'
+                                      : 'Basic'
+                                  }`
+                                : ''}
                               {typeof item.sourceCount === 'number' && item.sourceCount > 0
                                 ? ` · ${item.sourceCount} src`
                                 : ''}
@@ -6269,6 +6322,240 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           </div>
         )}
       </DocumentViewerModal>
+
+      {/* Weightage / Content Size Configurator Modal for Essential Notes & Briefing Doc */}
+      {weightagePickerTarget &&
+        createPortal(
+          <div
+            onClick={() => setWeightagePickerTarget(null)}
+            className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md transition-all duration-200 animate-in fade-in"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`liquid-glass rounded-2xl p-5 sm:p-6 border w-full max-w-lg shadow-2xl space-y-4 ${
+                darkMode
+                  ? 'bg-slate-900/95 border-white/20 text-slate-100'
+                  : 'bg-white/95 border-slate-200 text-slate-900'
+              }`}
+            >
+              <div
+                className={`flex items-start justify-between gap-3 pb-3 border-b ${
+                  darkMode ? 'border-white/10' : 'border-slate-200'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                      weightagePickerTarget === 'module_notes'
+                        ? 'bg-cyan-500/15 text-cyan-400'
+                        : 'bg-blue-500/15 text-blue-400'
+                    }`}
+                  >
+                    {weightagePickerTarget === 'module_notes' ? (
+                      <Layers className="w-4 h-4" />
+                    ) : (
+                      <FileSpreadsheet className="w-4 h-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold leading-snug">
+                      {weightagePickerTarget === 'module_notes'
+                        ? 'Essential Notes · Content Weightage'
+                        : 'Briefing Doc · Content Weightage'}
+                    </h3>
+                    <p
+                      className={`text-xs mt-0.5 ${
+                        darkMode ? 'text-slate-400' : 'text-slate-600'
+                      }`}
+                    >
+                      Choose generation depth across {effectiveGroundingSources.length} active{' '}
+                      {effectiveGroundingSources.length === 1 ? 'source' : 'sources'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWeightagePickerTarget(null)}
+                  className={`p-1.5 rounded-lg border transition cursor-pointer shrink-0 ${
+                    darkMode
+                      ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
+                      : 'border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                  aria-label="Close depth selector"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5" role="radiogroup" aria-label="Content weightage">
+                {(
+                  [
+                    {
+                      id: 'basic' as const,
+                      title: 'Basic',
+                      meta: 'Current Default · ~15 pages (±5 SD)',
+                      description:
+                        'Balanced, deduplicated synthesis covering essential definitions, key takeaways, and core comparison tables cleanly.',
+                    },
+                    {
+                      id: 'concept' as const,
+                      title: 'Concept',
+                      meta: 'Expanded Depth · ~30 pages (±5 SD)',
+                      description:
+                        'Deep conceptual architecture unpacking internal mechanisms, edge cases, formal derivations, and structured comparisons.',
+                    },
+                    {
+                      id: 'understanding' as const,
+                      title: 'Understanding',
+                      meta: 'Maximum Depth · ~55 pages (±5 SD)',
+                      description:
+                        'Complete instructional treatise with full paragraph explanations, step-by-step walkthroughs, worked examples, and derivations across every concept.',
+                    },
+                  ] as const
+                ).map((option) => {
+                  const active = selectedWeightage === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => {
+                        setSelectedWeightage(option.id);
+                        try {
+                          localStorage.setItem('aether_studio_weightage_v1', option.id);
+                        } catch {
+                          // ignore storage errors
+                        }
+                      }}
+                      className={`w-full text-left p-3.5 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
+                        active
+                          ? darkMode
+                            ? 'bg-white/[0.08] border-white/30'
+                            : 'bg-slate-50 border-slate-400'
+                          : darkMode
+                          ? 'bg-white/[0.02] border-white/10 hover:bg-white/[0.05] hover:border-white/20'
+                          : 'bg-white border-slate-200 hover:bg-slate-50/70 hover:border-slate-300'
+                      }`}
+                      style={
+                        active
+                          ? {
+                              borderColor: `${activePalette.primary}90`,
+                              boxShadow: `0 0 0 1px ${activePalette.primary}35`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <div
+                        className={`w-4 h-4 rounded-full border mt-0.5 flex items-center justify-center shrink-0 transition-colors ${
+                          active
+                            ? 'border-transparent'
+                            : darkMode
+                            ? 'border-white/30'
+                            : 'border-slate-300'
+                        }`}
+                        style={
+                          active
+                            ? { backgroundColor: activePalette.primary }
+                            : undefined
+                        }
+                      >
+                        {active && <Check className="w-2.5 h-2.5 text-slate-950" />}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <span
+                            className={`text-sm font-bold ${
+                              darkMode ? 'text-white' : 'text-slate-900'
+                            }`}
+                          >
+                            {option.title}
+                          </span>
+                          <span
+                            className={`text-[11px] font-mono tabular-nums ${
+                              active
+                                ? darkMode
+                                  ? 'text-slate-200'
+                                  : 'text-slate-800'
+                                : darkMode
+                                ? 'text-slate-400'
+                                : 'text-slate-500'
+                            }`}
+                            style={active ? { color: activePalette.primary } : undefined}
+                          >
+                            {option.meta}
+                          </span>
+                        </div>
+                        <p
+                          className={`text-xs leading-relaxed ${
+                            darkMode ? 'text-slate-300' : 'text-slate-600'
+                          }`}
+                        >
+                          {option.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                className={`pt-3 border-t flex items-center justify-between gap-3 ${
+                  darkMode ? 'border-white/10' : 'border-slate-200'
+                }`}
+              >
+                <span
+                  className={`text-[11px] ${
+                    darkMode ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                >
+                  {selectedWeightage === 'understanding'
+                    ? 'Multi-part deep synthesis (can be stopped anytime)'
+                    : selectedWeightage === 'concept'
+                    ? '2-pass conceptual synthesis'
+                    : 'Single-pass standard generation'}
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setWeightagePickerTarget(null)}
+                    className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                      darkMode
+                        ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = weightagePickerTarget;
+                      const choice = selectedWeightage;
+                      setWeightagePickerTarget(null);
+                      if (target) {
+                        void handleStudioAction(target, choice);
+                      }
+                    }}
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 hover:opacity-90 transition cursor-pointer inline-flex items-center gap-1.5 shadow-md whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>
+                      Generate{' '}
+                      {weightagePickerTarget === 'module_notes'
+                        ? 'Essential Notes'
+                        : 'Briefing Doc'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 });

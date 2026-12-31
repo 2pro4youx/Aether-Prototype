@@ -866,8 +866,12 @@ async function callDirectGoogleRest(options: {
   ): Promise<{ text: string; modelUsed: string; groundingSources: GroundingWebSource[]; webSearchUsed: boolean }> => {
     let primaryError: Error | null = null;
     let lastError: Error | null = null;
+    const deadlineAt = Date.now() + Math.max(timeoutMs, 30000);
 
     for (let idx = 0; idx < candidates.length; idx++) {
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs < 7000) break;
+
       const m = candidates[idx];
       const endpoint = useVertex
         ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`
@@ -875,11 +879,15 @@ async function callDirectGoogleRest(options: {
 
       const modelThinking = generationConfig?.thinkingConfig || buildClientThinkingConfig(m, enableThinking);
       const isLegacy25 = m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite';
-      const perAttemptMs = isLegacy25
-        ? Math.min(timeoutMs, 12000)
-        : isDedicatedPro || enableThinking || allowWebTools || timeoutMs > 60000
-        ? Math.min(timeoutMs, 115000)
-        : Math.min(timeoutMs, 36000);
+      const isGemini4 = m.startsWith('gemini-4-');
+      const perAttemptMs = Math.min(
+        remainingMs,
+        isLegacy25
+          ? 12000
+          : isDedicatedPro || isGemini4 || enableThinking || allowWebTools || timeoutMs > 60000
+          ? 120000
+          : 55000
+      );
 
       const buildPayload = (
         includeThinking: boolean,
@@ -1396,9 +1404,9 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       agentContext: effectiveAgentContext,
     },
     apiKey,
-    requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking || enableWebSearch
-      ? 150000
-      : 90000
+    requestedModel.startsWith('gemini-4-') || enableThinking || enableWebSearch
+      ? 210000
+      : 135000
   );
 
   if (backendRes.status === 'ok') {
@@ -1535,9 +1543,9 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       systemInstruction,
       generationConfig: Object.keys(generationConfig).length > 0 ? generationConfig : undefined,
       timeoutMs:
-        requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking || enableWebSearch
-          ? 180000
-          : 120000,
+        requestedModel.startsWith('gemini-4-') || enableThinking || enableWebSearch
+          ? 210000
+          : 140000,
     });
 
     const finalReply = appendClientGroundingSourcesMarkdown(
@@ -2077,17 +2085,51 @@ export async function streamGeminiChat(
   return { success: false, fullText: '', error: result.error || 'Streaming failed' };
 }
 
+function extractSynthesisContinuityContext(accumulatedMd: string): string {
+  const headingLines = accumulatedMd
+    .split('\n')
+    .filter((l) => /^#{1,3}\s+/.test(l))
+    .slice(-45)
+    .join('\n');
+  const tailText = accumulatedMd.slice(-1600).trim();
+  return [
+    headingLines ? `Headings Already Written:\n${headingLines}` : '',
+    tailText ? `Trailing Context:\n${tailText}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function countSynthesisWords(text: string): number {
+  return String(text || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+}
+
 /**
  * Study Guide / Briefing / FAQ / Audio Overview synthesis (Express + Firebase Hosting compatible).
+ * Supports Basic (~15p), Concept (~30p), and Understanding (~55p) weightage orchestration for
+ * Essential Notes (`module_notes`) and Briefing Docs (`briefing_doc`).
  */
 export async function synthesizeStudyDocument(options: {
   type: 'study_guide' | 'briefing_doc' | 'faq' | 'audio_overview' | 'topics_covered' | 'module_notes';
   sources: Array<{ title: string; content: string }>;
   title?: string;
   model?: string;
+  weightage?: 'basic' | 'concept' | 'understanding';
   signal?: AbortSignal;
+  onProgress?: (label: string) => void;
 }): Promise<{ title: string; content: string; modelUsed?: string }> {
-  const { type, sources, title = 'Research Synthesis', model, signal } = options;
+  const {
+    type,
+    sources,
+    title = 'Research Synthesis',
+    model,
+    weightage = 'basic',
+    signal,
+    onProgress,
+  } = options;
   if (signal?.aborted) {
     throw new DOMException('Generation stopped by user', 'AbortError');
   }
@@ -2097,6 +2139,8 @@ export async function synthesizeStudyDocument(options: {
   const apiKey = getActiveGeminiApiKey();
 
   const isHeavySynthesis = type === 'module_notes' || type === 'study_guide' || type === 'briefing_doc';
+  const supportsWeightage = type === 'module_notes' || type === 'briefing_doc';
+  const effectiveWeightage = supportsWeightage ? weightage : 'basic';
   const effectiveModelForBackend =
     type === 'module_notes'
       ? model === 'gemini-4-argon' || model === 'gemini-4-neon'
@@ -2104,74 +2148,205 @@ export async function synthesizeStudyDocument(options: {
         : 'gemini-4-carbon'
       : model;
 
-  const backendRes = await postBackendJson<{ title: string; content: string; modelUsed?: string }>(
-    '/api/gemini/synthesize',
-    { type, sources, title, model: effectiveModelForBackend },
-    apiKey,
-    isHeavySynthesis ? 240000 : 110000,
-    signal
-  );
+  const basePasses =
+    effectiveWeightage === 'understanding' ? 3 : effectiveWeightage === 'concept' ? 2 : 1;
 
-  if (backendRes.status === 'aborted') {
-    throw new DOMException('Generation stopped by user', 'AbortError');
-  }
-  if (backendRes.status === 'ok') {
-    return backendRes.data;
-  }
-  if (backendRes.status === 'http-error') {
-    throw new Error(backendRes.error);
-  }
-
-  if (!apiKey) {
-    throw new Error('Gemini API key is missing. Please add it in Settings or Login.');
-  }
+  const kindLabel =
+    type === 'module_notes'
+      ? 'Essential Notes'
+      : type === 'briefing_doc'
+      ? 'Briefing Doc'
+      : type === 'study_guide'
+      ? 'Study Guide'
+      : type === 'topics_covered'
+      ? 'Topics Covered'
+      : 'Synthesis';
+  const weightageLabel =
+    effectiveWeightage === 'understanding'
+      ? 'Understanding (~55p)'
+      : effectiveWeightage === 'concept'
+      ? 'Concept (~30p)'
+      : 'Basic (~15p)';
 
   const combinedSources = sources
     .map((s, idx) => `[Source ${idx + 1}: ${s.title}]\n${s.content}`)
     .join('\n\n');
 
-  let synthesisPrompt = 'Summarize and organize key insights from these sources:';
-  if (type === 'module_notes') {
-    synthesisPrompt =
-      'Execute the Multi-Source Module Synthesis Algorithm across ALL provided sources:\n' +
-      '1. Scan every single source completely.\n' +
-      '2. Where textbook/bookish wording is already thorough and accurate, preserve that rigorous bookish language and definitions; where material is overly abstracted or terse, expand it with clear, detailed pedagogical explanations.\n' +
-      '3. Cross-check all sources for repeated/overlapping content, REMOVE duplicates, and MERGE complementary details cleanly.\n' +
-      '4. Deliver the unified result as structured topic-by-topic Markdown (## Topic 1: ..., ## Topic 2: ..., ### Subtopics, tables, LaTeX math $...$/$$...$$) ready to learn topic by topic in Aether Studio or save straight into Aether-Note Sections & Pages:';
-  } else if (type === 'study_guide') {
-    synthesisPrompt =
-      `Generate an exhaustive Study Guide & Time-Budgeted Roadmap across ALL ${sources.length} provided sources:\n` +
-      '1. List ALL topics across all sources and EVERY subtopic under each topic (zero omissions).\n' +
-      '2. Provide realistic estimated study time for EVERY subtopic, each topic subtotal, and the grand total study time.\n' +
-      '3. Start with a Master Study Schedule Markdown table (`| Topic | Subtopics Covered | Est. Time | Mastery Focus |`), then detail each `# Topic N: ... (Est. X hr Y min)` and `## Subtopic (Est. Z min)` with clear explanations, key terms, formulas, examples, and checkpoint questions:';
-  } else if (type === 'briefing_doc') {
-    synthesisPrompt =
-      `Generate an exhaustive, Google NotebookLM Reference Briefing Document formatted for book PDF export covering EVERY SINGLE PORTION of all ${sources.length} sources:\n` +
-      '1. Cover every section, mechanism, definition, evidence, nuance, and takeaway without omitting any source content.\n' +
-      '2. Organize cleanly with numbered `# Chapter 1: ...`, `# Chapter 2: ...` headings, `##` sections, `###` subsections, bordered Markdown comparison tables, `> **Key Principle:** ...` callouts, and worked examples:';
-  } else if (type === 'faq') {
-    synthesisPrompt = 'Generate a 5-question Frequently Asked Questions (FAQ) guide answering the most critical inquiries addressed in these sources:';
-  } else if (type === 'audio_overview') {
-    synthesisPrompt = "Generate an engaging dual-host podcast discussion script ('Host Alex' and 'Host Morgan') discussing and dissecting these sources in an insightful, conversational Aether Studio style:";
-  } else if (type === 'topics_covered') {
-    synthesisPrompt = 'Analyze all the provided sources and generate a comprehensive, structured, categorized list of ALL topics, domains, subtopics, and key themes covered across the sources:';
+  const runSinglePass = async (
+    partIndex: number,
+    totalParts: number,
+    continuationContext: string
+  ): Promise<{ title: string; content: string; modelUsed?: string }> => {
+    if (signal?.aborted) {
+      throw new DOMException('Generation stopped by user', 'AbortError');
+    }
+
+    const backendRes = await postBackendJson<{ title: string; content: string; modelUsed?: string }>(
+      '/api/gemini/synthesize',
+      {
+        type,
+        sources,
+        title,
+        model: effectiveModelForBackend,
+        weightage: effectiveWeightage,
+        partIndex,
+        totalParts,
+        continuationContext: continuationContext || undefined,
+      },
+      apiKey,
+      isHeavySynthesis ? 300000 : 165000,
+      signal
+    );
+
+    if (backendRes.status === 'aborted') {
+      throw new DOMException('Generation stopped by user', 'AbortError');
+    }
+    if (backendRes.status === 'ok') {
+      return backendRes.data;
+    }
+    const canFallbackSynthDirect =
+      Boolean(apiKey) &&
+      backendRes.status === 'http-error' &&
+      (backendRes.code === 408 || backendRes.code === 502 || backendRes.code === 503 || backendRes.code === 504);
+    if (backendRes.status === 'http-error' && !canFallbackSynthDirect) {
+      throw new Error(backendRes.error);
+    }
+
+    if (!apiKey) {
+      throw new Error('Gemini API key is missing. Please add it in Settings or Login.');
+    }
+
+    const weightageNote = supportsWeightage
+      ? effectiveWeightage === 'understanding'
+        ? '\n[WEIGHTAGE: UNDERSTANDING (~55 Pages)] Write an exhaustive instructional treatise (~5,500-6,500 words per part) with rich multi-paragraph prose, step-by-step explanations, worked examples, edge cases, derivations, and tables.'
+        : effectiveWeightage === 'concept'
+        ? '\n[WEIGHTAGE: CONCEPT (~30 Pages)] Write an expanded conceptual reference (~4,500-5,800 words per part) explaining underlying mechanisms, edge cases, formal derivations, and structured comparisons.'
+        : '\n[WEIGHTAGE: BASIC (~15 Pages)] Deliver a crisp, balanced reference synthesis (~4,000-5,200 words).'
+      : '';
+
+    const partNote =
+      supportsWeightage && totalParts > 1
+        ? partIndex === 1
+          ? `\n[PART 1 OF ${totalParts}] First write a # Master Document Roadmap splitting all sources into ${totalParts} parts, then write ONLY Part 1 in full depth and stop cleanly before Part 2.`
+          : `\n[PART ${partIndex} OF ${totalParts}] Continue seamlessly from Part ${partIndex - 1} without repeating earlier headings or material.\n\n[ALREADY COVERED]:\n${continuationContext}`
+        : '';
+
+    let synthesisPrompt = 'Summarize and organize key insights from these sources:';
+    if (type === 'module_notes') {
+      synthesisPrompt =
+        'Execute the Multi-Source Module Synthesis Algorithm across ALL provided sources:\n' +
+        '1. Scan every single source completely.\n' +
+        '2. Where textbook/bookish wording is already thorough and accurate, preserve that rigorous bookish language and definitions; where material is overly abstracted or terse, expand it with clear, detailed pedagogical explanations.\n' +
+        '3. Cross-check all sources for repeated/overlapping content, REMOVE duplicates, and MERGE complementary details cleanly.\n' +
+        '4. Deliver the unified result as structured topic-by-topic Markdown (# Chapter / ## Topic N: ..., ### Subtopics, tables, LaTeX math $...$/$$...$$) ready to learn topic by topic in Aether Studio or save straight into Aether-Note Sections & Pages:' +
+        weightageNote +
+        partNote;
+    } else if (type === 'study_guide') {
+      synthesisPrompt =
+        `Generate an exhaustive Study Guide & Time-Budgeted Roadmap across ALL ${sources.length} provided sources:\n` +
+        '1. List ALL topics across all sources and EVERY subtopic under each topic (zero omissions).\n' +
+        '2. Provide realistic estimated study time for EVERY subtopic, each topic subtotal, and the grand total study time.\n' +
+        '3. Start with a Master Study Schedule Markdown table (`| Topic | Subtopics Covered | Est. Time | Mastery Focus |`), then detail each `# Topic N: ... (Est. X hr Y min)` and `## Subtopic (Est. Z min)` with clear explanations, key terms, formulas, examples, and checkpoint questions:';
+    } else if (type === 'briefing_doc') {
+      synthesisPrompt =
+        `Generate an exhaustive, Google NotebookLM Reference Briefing Document formatted for book PDF export covering EVERY SINGLE PORTION of all ${sources.length} sources:\n` +
+        '1. Cover every section, mechanism, definition, evidence, nuance, and takeaway without omitting any source content.\n' +
+        '2. Organize cleanly with numbered `# Chapter 1: ...`, `# Chapter 2: ...` headings, `##` sections, `###` subsections, bordered Markdown comparison tables, `> **Key Principle:** ...` callouts, and worked examples:' +
+        weightageNote +
+        partNote;
+    } else if (type === 'faq') {
+      synthesisPrompt = 'Generate a 5-question Frequently Asked Questions (FAQ) guide answering the most critical inquiries addressed in these sources:';
+    } else if (type === 'audio_overview') {
+      synthesisPrompt = "Generate an engaging dual-host podcast discussion script ('Host Alex' and 'Host Morgan') discussing and dissecting these sources in an insightful, conversational Aether Studio style:";
+    } else if (type === 'topics_covered') {
+      synthesisPrompt = 'Analyze all the provided sources and generate a comprehensive, structured, categorized list of ALL topics, domains, subtopics, and key themes covered across the sources:';
+    }
+
+    const restResult = await callDirectGoogleRest({
+      apiKey,
+      model: effectiveModelForBackend || 'gemini-3.5-flash-lite',
+      enableThinking: isHeavySynthesis,
+      generationConfig: isHeavySynthesis
+        ? {
+            thinkingConfig: {
+              thinkingLevel:
+                effectiveModelForBackend === 'gemini-4-argon' || effectiveModelForBackend === 'gemini-4-neon'
+                  ? 'MEDIUM'
+                  : 'LOW',
+            },
+            ...(supportsWeightage && effectiveWeightage !== 'basic' ? { maxOutputTokens: 32768 } : {}),
+          }
+        : undefined,
+      timeoutMs: isHeavySynthesis ? 260000 : 145000,
+      signal,
+      contents: [{ role: 'user', parts: [{ text: `${synthesisPrompt}\n\n${combinedSources}` }] }],
+      systemInstruction:
+        effectiveWeightage === 'understanding'
+          ? 'You are an elite textbook author writing in Maximum Depth Understanding mode with rich multi-paragraph prose, step-by-step walkthroughs, worked examples, formulas, and tables.'
+          : 'You are an elite academic synthesizer. Produce beautifully formatted, deduplicated, deeply insightful markdown documents.',
+    });
+
+    return {
+      title: `${title} - ${type === 'module_notes' ? 'ESSENTIAL NOTES' : type.replace('_', ' ').toUpperCase()}`,
+      content: restResult.text,
+      modelUsed: restResult.modelUsed,
+    };
+  };
+
+  const parts: string[] = [];
+  let docTitle = `${title} - ${type === 'module_notes' ? 'ESSENTIAL NOTES' : type.replace('_', ' ').toUpperCase()}`;
+  let lastModelUsed: string | undefined;
+
+  for (let p = 1; p <= basePasses; p++) {
+    onProgress?.(
+      basePasses > 1
+        ? `Synthesizing ${kindLabel} (${weightageLabel} · Part ${p}/${basePasses})...`
+        : `Synthesizing ${kindLabel}...`
+    );
+    const continuity = p > 1 ? extractSynthesisContinuityContext(parts.join('\n\n')) : '';
+    const passRes = await runSinglePass(p, basePasses, continuity);
+    if (signal?.aborted) {
+      throw new DOMException('Generation stopped by user', 'AbortError');
+    }
+    docTitle = passRes.title || docTitle;
+    lastModelUsed = passRes.modelUsed || lastModelUsed;
+    if (passRes.content?.trim()) {
+      parts.push(passRes.content.trim());
+    }
   }
 
-  const restResult = await callDirectGoogleRest({
-    apiKey,
-    model: effectiveModelForBackend || 'gemini-3.5-flash-lite',
-    enableThinking: isHeavySynthesis,
-    generationConfig: isHeavySynthesis ? { thinkingConfig: { thinkingLevel: 'MEDIUM' } } : undefined,
-    timeoutMs: isHeavySynthesis ? 240000 : 110000,
-    signal,
-    contents: [{ role: 'user', parts: [{ text: `${synthesisPrompt}\n\n${combinedSources}` }] }],
-    systemInstruction: 'You are an elite academic synthesizer. Produce beautifully formatted, deduplicated, deeply insightful markdown documents.',
-  });
+  let assembled = parts.join('\n\n');
+
+  // Depth safeguard for Concept (~30p -> ~7.5k+ words) and Understanding (~55p -> ~15k+ words)
+  if (supportsWeightage && !signal?.aborted) {
+    const wordFloor = effectiveWeightage === 'understanding' ? 14200 : effectiveWeightage === 'concept' ? 6800 : 0;
+    const currentWords = countSynthesisWords(assembled);
+    if (wordFloor > 0 && currentWords < wordFloor) {
+      const extraPartIndex = basePasses + 1;
+      onProgress?.(
+        `Expanding ${kindLabel} (${weightageLabel} · Deep Supplement)...`
+      );
+      const supplementCtx =
+        extractSynthesisContinuityContext(assembled) +
+        `\n\n[DEPTH EXPANSION INSTRUCTION]: The document currently stands at ${currentWords.toLocaleString()} words. Add Part ${extraPartIndex} (${extraPartIndex} of ${extraPartIndex}) focusing on deep step-by-step worked examples, edge-case dissections, advanced mechanisms, derivations, and cross-topic comparison tables without repeating earlier headings.`;
+      try {
+        const extraRes = await runSinglePass(extraPartIndex, extraPartIndex, supplementCtx);
+        if (!signal?.aborted && extraRes.content?.trim()) {
+          parts.push(extraRes.content.trim());
+          assembled = parts.join('\n\n');
+          lastModelUsed = extraRes.modelUsed || lastModelUsed;
+        }
+      } catch (err) {
+        if (signal?.aborted || isAbortError(err)) throw err;
+        // Preserve already completed core parts if optional depth pass fails
+      }
+    }
+  }
 
   return {
-    title: `${title} - ${type === 'module_notes' ? 'ESSENTIAL NOTES' : type.replace('_', ' ').toUpperCase()}`,
-    content: restResult.text,
-    modelUsed: restResult.modelUsed,
+    title: docTitle,
+    content: assembled,
+    modelUsed: lastModelUsed,
   };
 }
 
@@ -2298,7 +2473,7 @@ export async function generateInteractiveSourceFaq(options: {
       model,
     },
     apiKey,
-    160000,
+    220000,
     signal
   );
 
@@ -2308,7 +2483,11 @@ export async function generateInteractiveSourceFaq(options: {
   if (backendRes.status === 'ok' && backendRes.data?.session?.questions?.length) {
     return backendRes.data.session;
   }
-  if (backendRes.status === 'http-error') {
+  const canFallbackFaqDirect =
+    Boolean(apiKey) &&
+    backendRes.status === 'http-error' &&
+    (backendRes.code === 408 || backendRes.code === 502 || backendRes.code === 503 || backendRes.code === 504);
+  if (backendRes.status === 'http-error' && !canFallbackFaqDirect) {
     throw new Error(backendRes.error);
   }
 
@@ -2345,9 +2524,11 @@ export async function generateInteractiveSourceFaq(options: {
     generationConfig: {
       responseMimeType: 'application/json',
       maxOutputTokens: 24576,
-      thinkingConfig: { thinkingLevel: 'MEDIUM' },
+      thinkingConfig: {
+        thinkingLevel: model === 'gemini-4-argon' || model === 'gemini-4-neon' ? 'MEDIUM' : 'LOW',
+      },
     },
-    timeoutMs: 150000,
+    timeoutMs: 195000,
     signal,
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     systemInstruction:
@@ -2500,7 +2681,7 @@ export async function decodeTimetableImage(options: {
       isWidePanoramic: prepped.isWidePanoramic,
     },
     apiKey,
-    75000
+    115000
   );
 
   if (backendRes.status === 'ok') {
@@ -2558,7 +2739,7 @@ export async function decodeTimetableImage(options: {
       },
     ],
     generationConfig: { responseMimeType: 'application/json' },
-    timeoutMs: 75000,
+    timeoutMs: 115000,
   });
 
   let parsed: { timeColumns?: any[]; slots?: Array<Record<string, any>> } = { slots: [] };
@@ -2751,7 +2932,7 @@ export async function streamSyllabusFromImage(options: {
         ],
       },
     ],
-    timeoutMs: 65000,
+    timeoutMs: 100000,
   });
 
   const lines = restResult.text.split(/\r?\n/);

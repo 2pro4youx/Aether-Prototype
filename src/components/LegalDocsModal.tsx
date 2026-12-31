@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Shield, FileText, ExternalLink, Download } from 'lucide-react';
+import { X, Shield, FileText, ExternalLink } from 'lucide-react';
 import { ColorPalette } from '../types';
 
 export type LegalDocTab = 'privacy' | 'terms';
@@ -231,18 +231,6 @@ export const LegalDocsModal: React.FC<LegalDocsModalProps> = ({
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span>Open Standalone Page</span>
-                </a>
-                <a
-                  href="/aether-logo.svg"
-                  download="aether-logo.svg"
-                  className={`px-2.5 py-1.5 rounded-lg border font-medium flex items-center gap-1.5 transition ${
-                    darkMode
-                      ? 'border-white/15 bg-white/5 hover:bg-white/10 text-slate-200'
-                      : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-800'
-                  }`}
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Logo (.SVG)</span>
                 </a>
               </div>
               <button

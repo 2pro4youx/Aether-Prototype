@@ -32,9 +32,12 @@ export type StudioGeneratorKind =
   | 'topics_covered'
   | 'module_notes';
 
+export type SynthesisWeightage = 'basic' | 'concept' | 'understanding';
+
 export interface SavedStudioGeneratedItem {
   id: string;
   type: StudioGeneratorKind;
+  weightage?: SynthesisWeightage;
   title: string;
   content: string;
   createdAt: number;
