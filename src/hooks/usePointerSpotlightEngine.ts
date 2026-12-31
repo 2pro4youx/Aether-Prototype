@@ -878,7 +878,13 @@ export function usePointerSpotlightEngine({
     const handleClickInvalidateRect = (e: MouseEvent) => {
       rectEpoch += 1;
       if (activeTabRef.current === 'lander' || isLowEndActive()) return;
-      if (document.documentElement.hasAttribute('data-cards-dragging')) return;
+      if (
+        document.documentElement.hasAttribute('data-cards-dragging') ||
+        document.documentElement.hasAttribute('data-window-transitioning') ||
+        windowBlurPhaseRef.current !== 'idle'
+      ) {
+        return;
+      }
       const targetEl = resolveTargetElement(e.target);
       if (
         targetEl?.closest?.(
@@ -896,7 +902,10 @@ export function usePointerSpotlightEngine({
         };
       }
       const refreshUnderPointer = () => {
-        if (windowBlurPhaseRef.current === 'out' || windowBlurPhaseRef.current === 'hold') {
+        if (
+          windowBlurPhaseRef.current !== 'idle' ||
+          document.documentElement.hasAttribute('data-window-transitioning')
+        ) {
           return;
         }
         const pos = lastPointerPosRef.current;
@@ -1162,11 +1171,26 @@ export function usePointerSpotlightEngine({
     invalidateCachedRectsRef.current = invalidateCachedRects;
 
     let lastFrameTrackTs = 0;
-    const handleTrackMotionFrame = () => {
+    let motionTrackRafId: number | null = null;
+    const handleTrackMotionFrame = (event?: Event) => {
+      if (
+        !lastPointerPosRef.current ||
+        activeTabRef.current === 'lander' ||
+        isLowEndActive() ||
+        windowBlurPhaseRef.current !== 'idle' ||
+        document.documentElement.hasAttribute('data-cards-dragging')
+      ) {
+        return;
+      }
+      const force = Boolean((event as CustomEvent<{ force?: boolean }> | undefined)?.detail?.force);
+      if (motionTrackRafId !== null) return;
       const now = performance.now();
-      if (now - lastFrameTrackTs < 8) return;
-      lastFrameTrackTs = now;
-      invalidateCachedRects();
+      if (!force && now - lastFrameTrackTs < 28) return;
+      motionTrackRafId = requestAnimationFrame(() => {
+        motionTrackRafId = null;
+        lastFrameTrackTs = performance.now();
+        invalidateCachedRects();
+      });
     };
 
     let spotlightListenersAttached = false;
@@ -1189,6 +1213,10 @@ export function usePointerSpotlightEngine({
     const detachSpotlightListeners = () => {
       if (!spotlightListenersAttached) return;
       spotlightListenersAttached = false;
+      if (motionTrackRafId !== null) {
+        cancelAnimationFrame(motionTrackRafId);
+        motionTrackRafId = null;
+      }
       window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
       window.removeEventListener('pointerover', handlePointerMove, { capture: true });
       window.removeEventListener('pointermove', handlePointerMove, { capture: true });

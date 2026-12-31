@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useWindowBlurSnapshot } from './WindowBlurStage';
 import { useLowEndMode } from '../utils/lowEndMode';
 
 interface WindowTransitionOverlayProps {
@@ -19,10 +18,9 @@ interface ActiveEffect {
 }
 
 /**
- * Isolated GPU-composited window & studio surface transition veil.
- * - In frost mode: renders a single viewport-fixed frosted backdrop veil whose opacity alone
- *   glides in sync with useWindowBlurSnapshot() (constant blur kernel, zero DOM blur passes).
- * - In slide mode: renders directional slide sheen sweep and unmounts cleanly on completion.
+ * Isolated GPU-composited slide-mode transition sheen.
+ * Note: Frost transitions are handled zero-overhead directly on WindowBlurMotionMain / WindowBlurMotionSurface
+ * without subscribing or triggering extra state renders here.
  */
 export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = React.memo(
   ({
@@ -34,9 +32,7 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
     transitionMode = 'frost',
   }) => {
     const [effect, setEffect] = useState<ActiveEffect | null>(null);
-    const { phase, timings, preset } = useWindowBlurSnapshot();
     const [lowEndMode] = useLowEndMode();
-    const [frostEntered, setFrostEntered] = useState(false);
     const counterRef = useRef(0);
     const prevRef = useRef({
       mounted: false,
@@ -46,25 +42,6 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
       activeWorkspaceId,
       transitionNonce,
     });
-
-    useEffect(() => {
-      if (transitionMode !== 'frost' || activeTab === 'lander' || phase === 'idle') {
-        setFrostEntered(false);
-        return;
-      }
-      if (phase === 'out') {
-        setFrostEntered(false);
-        const raf = window.requestAnimationFrame(() => {
-          setFrostEntered(true);
-        });
-        return () => window.cancelAnimationFrame(raf);
-      }
-      if (phase === 'hold') {
-        setFrostEntered(true);
-      } else if (phase === 'in') {
-        setFrostEntered(false);
-      }
-    }, [phase, transitionMode, activeTab]);
 
     useEffect(() => {
       const prev = prevRef.current;
@@ -101,7 +78,7 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
         transitionNonce,
       };
 
-      if (!anySurfaceChanged) return;
+      if (!anySurfaceChanged || lowEndMode) return;
 
       if (activeTab === 'lander' || transitionMode === 'frost') return;
 
@@ -119,6 +96,7 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
       activeWorkspaceId,
       transitionNonce,
       transitionMode,
+      lowEndMode,
     ]);
 
     // Safety cleanup if CSS animations are reduced/disabled by OS accessibility settings

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Layers,
@@ -107,23 +107,23 @@ const WorkspaceStudioItem: React.FC<WorkspaceStudioItemProps> = React.memo(({
       transition={{
         layout: {
           type: 'spring',
-          stiffness: 220,
-          damping: 26,
-          mass: 0.9,
+          stiffness: 300,
+          damping: 28,
+          mass: 0.78,
         },
       }}
       dragTransition={{
-        bounceStiffness: 240,
-        bounceDamping: 26,
-        power: 0.18,
-        timeConstant: 240,
+        bounceStiffness: 300,
+        bounceDamping: 28,
+        power: 0.16,
+        timeConstant: 210,
       }}
       whileHover={
         isDesktop
           ? {
               y: -4,
               scale: 1.015,
-              transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
+              transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
             }
           : undefined
       }
@@ -131,7 +131,7 @@ const WorkspaceStudioItem: React.FC<WorkspaceStudioItemProps> = React.memo(({
         scale: 1.025,
         y: isDesktop ? -6 : 0,
         zIndex: 60,
-        transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
+        transition: { duration: 0.16, ease: [0.16, 1, 0.3, 1] },
       }}
       onPointerDown={(e) => {
         pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
@@ -226,7 +226,6 @@ const WorkspaceStudioItem: React.FC<WorkspaceStudioItemProps> = React.memo(({
         ref={(el) => {
           registerCardRef(ws.id, el);
         }}
-        onPointerLeave={onHoverLeave}
         data-active={isActive ? 'true' : 'false'}
         data-focused={isHighlighted ? 'true' : 'false'}
         style={{
@@ -254,7 +253,7 @@ const WorkspaceStudioItem: React.FC<WorkspaceStudioItemProps> = React.memo(({
         }}
         className={`${
           isDesktop ? 'w-84 h-full' : 'w-full'
-        } rounded-2xl md:rounded-3xl p-3.5 md:p-5 border transition-[border-color,box-shadow,background-color,transform] duration-200 flex flex-col justify-between relative overflow-hidden workspace-studio-subcard liquid-glass-tile no-lift ${
+        } rounded-2xl md:rounded-3xl p-3.5 md:p-5 border transition-[border-color,background-color] duration-150 flex flex-col justify-between relative overflow-hidden workspace-studio-subcard liquid-glass-tile no-lift ${
           isHighlighted ? 'shadow-xl' : 'shadow-sm'
         } ${isHoldArmed && !isDesktop ? 'scale-[1.015]' : ''}`}
       >
@@ -425,6 +424,21 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   const justDraggedRef = useRef(false);
   const carouselRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const hoverLeaveTimerRef = useRef<number | null>(null);
+  const lastGlimpseWorkspaceRef = useRef<Workspace | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverLeaveTimerRef.current !== null) {
+        window.clearTimeout(hoverLeaveTimerRef.current);
+        hoverLeaveTimerRef.current = null;
+      }
+      if (typeof document !== 'undefined') {
+        document.documentElement.removeAttribute('data-workspace-studio-sliding');
+        document.documentElement.removeAttribute('data-cards-dragging');
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -459,11 +473,20 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
       setFocusedWorkspaceId(initialFocus);
       setKeyboardPreviewId(null);
     } else {
-      // Clear after outer slide-out finishes so the glimpse drawer doesn't trigger a height reflow mid-exit
+      if (hoverLeaveTimerRef.current !== null) {
+        window.clearTimeout(hoverLeaveTimerRef.current);
+        hoverLeaveTimerRef.current = null;
+      }
+      // Clear after outer slide-out finishes so the glimpse drawer doesn't trigger layout churn mid-exit
       const t = window.setTimeout(() => {
         setHoveredWorkspaceId(null);
         setKeyboardPreviewId(null);
         setFocusedWorkspaceId(null);
+        lastGlimpseWorkspaceRef.current = null;
+        if (typeof document !== 'undefined') {
+          document.documentElement.removeAttribute('data-workspace-studio-sliding');
+          document.documentElement.removeAttribute('data-cards-dragging');
+        }
       }, 280);
       return () => window.clearTimeout(t);
     }
@@ -487,6 +510,11 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
     if (!glimpseWorkspaceId || !isOpen) return undefined;
     return openWorkspaces.find((w) => w.id === glimpseWorkspaceId) || workspaces.find((w) => w.id === glimpseWorkspaceId);
   }, [glimpseWorkspaceId, isOpen, openWorkspaces, workspaces]);
+
+  if (hoveredWorkspace) {
+    lastGlimpseWorkspaceRef.current = hoveredWorkspace;
+  }
+  const displayGlimpseWorkspace = hoveredWorkspace || lastGlimpseWorkspaceRef.current;
 
   const focusWorkspaceByIndex = React.useCallback(
     (idx: number) => {
@@ -604,11 +632,11 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
     onSelectWorkspace,
   ]);
 
-  const handleStartEdit = (ws: Workspace) => {
+  const handleStartEdit = useCallback((ws: Workspace) => {
     setEditingWs(ws);
     setEditName(ws.name);
     setEditDesc(ws.description || '');
-  };
+  }, []);
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -641,53 +669,109 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
     onClose();
   };
 
-  const handleCloseCard = (e: React.MouseEvent, wsId: string) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (hoveredWorkspaceId === wsId) {
+  const handleCloseCard = useCallback(
+    (e: React.MouseEvent, wsId: string) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setHoveredWorkspaceId((prev) => (prev === wsId ? null : prev));
+      if (onCloseWorkspace) {
+        onCloseWorkspace(wsId);
+      } else if (onDeleteWorkspace) {
+        onDeleteWorkspace(wsId);
+      }
+    },
+    [onCloseWorkspace, onDeleteWorkspace]
+  );
+
+  const handleDragStartItem = useCallback((id: string) => {
+    if (hoverLeaveTimerRef.current !== null) {
+      window.clearTimeout(hoverLeaveTimerRef.current);
+      hoverLeaveTimerRef.current = null;
+    }
+    setHoveredWorkspaceId(null);
+    setDraggedWorkspaceId(id);
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-cards-dragging', 'true');
+    }
+  }, []);
+
+  const handleDragEndItem = useCallback(() => {
+    setDraggedWorkspaceId(null);
+    if (typeof document !== 'undefined') {
+      document.documentElement.removeAttribute('data-cards-dragging');
+    }
+  }, []);
+
+  const handleHoverEnter = useCallback((id: string) => {
+    if (hoverLeaveTimerRef.current !== null) {
+      window.clearTimeout(hoverLeaveTimerRef.current);
+      hoverLeaveTimerRef.current = null;
+    }
+    setHoveredWorkspaceId(id);
+    setFocusedWorkspaceId(id);
+    setKeyboardPreviewId(null);
+  }, []);
+
+  const handleHoverLeave = useCallback(() => {
+    if (hoverLeaveTimerRef.current !== null) {
+      window.clearTimeout(hoverLeaveTimerRef.current);
+    }
+    hoverLeaveTimerRef.current = window.setTimeout(() => {
+      hoverLeaveTimerRef.current = null;
       setHoveredWorkspaceId(null);
-    }
-    if (onCloseWorkspace) {
-      onCloseWorkspace(wsId);
-    } else if (onDeleteWorkspace) {
-      onDeleteWorkspace(wsId);
-    }
-  };
+    }, 85);
+  }, []);
+
+  const registerCardRef = useCallback((id: string, el: HTMLDivElement | null) => {
+    cardRefs.current[id] = el;
+  }, []);
+
+  const handleReorder = useCallback(
+    (newOrder: Workspace[]) => {
+      onReorderWorkspaces?.(newOrder);
+    },
+    [onReorderWorkspaces]
+  );
 
   const content = (
     <AnimatePresence>
       {isOpen && (
         <div className="fixed inset-0 z-[370] pointer-events-none overflow-hidden">
-          {/* Frosted Scrim Backdrop */}
+          {/* Translucent Scrim Backdrop (avoids competing fullscreen blur behind the sliding glass studio) */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{
               opacity: 1,
-              transition: { duration: lowEndMode ? 0.2 : 0.56, ease: [0.22, 1, 0.36, 1] },
+              transition: { duration: lowEndMode ? 0.16 : 0.36, ease: [0.22, 1, 0.36, 1] },
             }}
             exit={{
               opacity: 0,
-              transition: { duration: lowEndMode ? 0.16 : 0.34, ease: [0.22, 1, 0.36, 1] },
+              transition: { duration: lowEndMode ? 0.14 : 0.22, ease: [0.22, 1, 0.36, 1] },
             }}
             onClick={onClose}
             style={{ willChange: 'opacity' }}
-            className={`fixed inset-0 pointer-events-auto ${lowEndMode ? '' : 'backdrop-blur-sm'} ${
-              darkMode ? 'bg-slate-950/60' : 'bg-slate-900/28'
+            className={`fixed inset-0 pointer-events-auto ${
+              darkMode ? 'bg-slate-950/66' : 'bg-slate-900/32'
             }`}
           />
 
-          {/* Outer Slide Wrapper: unhurried silky downward Studio glide and clean exit */}
+          {/* Outer Slide Wrapper: locked 60/120Hz downward Studio glide & crisp exit */}
           <motion.div
-            initial={{ y: '-100%', opacity: 0.78 }}
+            initial={{ y: '-100%', opacity: 0.86 }}
             animate={{
               y: '0%',
               opacity: 1,
-              transition: { duration: lowEndMode ? 0.24 : 0.72, ease: [0.22, 1, 0.36, 1] },
+              transition: { duration: lowEndMode ? 0.2 : 0.46, ease: [0.22, 1, 0.36, 1] },
             }}
             exit={{
               y: '-100%',
-              opacity: 0.85,
-              transition: { duration: lowEndMode ? 0.18 : 0.36, ease: [0.32, 0, 0.24, 1] },
+              opacity: 0.9,
+              transition: { duration: lowEndMode ? 0.16 : 0.26, ease: [0.32, 0, 0.24, 1] },
+            }}
+            onAnimationStart={() => {
+              if (typeof document !== 'undefined') {
+                document.documentElement.setAttribute('data-workspace-studio-sliding', 'true');
+              }
             }}
             onUpdate={() => {
               if (!lowEndMode && typeof window !== 'undefined') {
@@ -695,8 +779,13 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
               }
             }}
             onAnimationComplete={() => {
+              if (typeof document !== 'undefined') {
+                document.documentElement.removeAttribute('data-workspace-studio-sliding');
+              }
               if (!lowEndMode && typeof window !== 'undefined') {
-                window.dispatchEvent(new Event(SPOTLIGHT_TRACK_FRAME_EVENT));
+                window.dispatchEvent(
+                  new CustomEvent(SPOTLIGHT_TRACK_FRAME_EVENT, { detail: { force: true } })
+                );
               }
             }}
             style={{ willChange: 'transform, opacity', transform: 'translate3d(0, 0, 0)' }}
@@ -799,7 +888,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
               <Reorder.Group
                 axis={isDesktop ? 'x' : 'y'}
                 values={openWorkspaces}
-                onReorder={(newOrder) => onReorderWorkspaces?.(newOrder)}
+                onReorder={handleReorder}
                 layoutScroll
                 className={
                   isDesktop
@@ -829,20 +918,14 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                         lowEndMode={lowEndMode}
                         activePalette={activePalette}
                         justDraggedRef={justDraggedRef}
-                        onDragStartItem={(id) => setDraggedWorkspaceId(id)}
-                        onDragEndItem={() => setDraggedWorkspaceId(null)}
+                        onDragStartItem={handleDragStartItem}
+                        onDragEndItem={handleDragEndItem}
                         onSelectWorkspace={onSelectWorkspace}
-                        onHoverEnter={(id) => {
-                          setHoveredWorkspaceId(id);
-                          setFocusedWorkspaceId(id);
-                          setKeyboardPreviewId(null);
-                        }}
-                        onHoverLeave={() => setHoveredWorkspaceId(null)}
+                        onHoverEnter={handleHoverEnter}
+                        onHoverLeave={handleHoverLeave}
                         onStartEdit={handleStartEdit}
                         onCloseCard={handleCloseCard}
-                        registerCardRef={(id, el) => {
-                          cardRefs.current[id] = el;
-                        }}
+                        registerCardRef={registerCardRef}
                       />
                     );
                   })}
@@ -878,113 +961,95 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
           </div>
         </div>
 
-              {/* Zoomed-Out Glimpse Preview Drawer matching Workspace Studio Style (slides in smoothly) */}
-              <AnimatePresence initial={false}>
-                {hoveredWorkspace && (
-                  <motion.div
-                    key="workspace-glimpse-drawer"
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{
-                      height: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
-                      opacity: { duration: 0.16, ease: 'easeOut' },
-                    }}
-                    style={{ willChange: 'height, opacity' }}
-                    className="overflow-hidden hidden md:block"
-                  >
-                    <motion.div
-                      initial={{ y: -12, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      exit={{ y: -12, opacity: 0 }}
-                      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-                      style={{ willChange: 'transform, opacity' }}
+              {/* Zoomed-Out Glimpse Preview Drawer — lightweight CSS grid collapse inside frosted outer panel */}
+              <div
+                aria-hidden={!hoveredWorkspace}
+                className="hidden md:grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                style={{
+                  gridTemplateRows: hoveredWorkspace ? '1fr' : '0fr',
+                  opacity: hoveredWorkspace ? 1 : 0,
+                }}
+              >
+                <div className="min-h-0 overflow-hidden">
+                  {displayGlimpseWorkspace && (
+                    <div
+                      className={`py-3.5 relative overflow-hidden border-t transition-colors duration-150 ${
+                        darkMode
+                          ? 'bg-slate-950/38 text-slate-100'
+                          : 'bg-white/48 text-slate-900'
+                      }`}
+                      style={{
+                        borderColor: `${activePalette.primary}45`,
+                        boxShadow: darkMode
+                          ? `inset 0 1px 0 ${activePalette.primary}30`
+                          : `inset 0 1px 0 ${activePalette.primary}22`,
+                      }}
                     >
                       <div
-                        className={`py-3.5 relative liquid-glass no-lift workspace-studio-panel overflow-hidden border-t ${
-                          darkMode
-                            ? 'text-slate-100'
-                            : 'text-slate-900'
-                        }`}
-                        style={{
-                          borderColor: `${activePalette.primary}50`,
-                          boxShadow: darkMode
-                            ? `inset 0 1px 0 ${activePalette.primary}38, 0 0 28px -4px ${activePalette.primary}30`
-                            : `inset 0 1px 0 ${activePalette.primary}28, 0 0 20px -4px ${activePalette.primary}20`,
-                        }}
+                        key={displayGlimpseWorkspace.id}
+                        className="max-w-[1720px] mx-auto px-4 sm:px-8 flex flex-col md:flex-row items-center justify-between gap-4 relative z-20"
                       >
-                        {/* Liquid Glass Chromatic Specular Layer matching Workspace Studio */}
-                        <div className="liquidglass pointer-events-none z-0" aria-hidden="true" />
+                        <div className="flex items-center gap-3 min-w-0 relative z-20">
+                          <span
+                            className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0 relative z-20"
+                            style={{
+                              backgroundColor: `${activePalette.primary}15`,
+                              borderColor: `${activePalette.primary}40`,
+                              color: activePalette.primary,
+                            }}
+                          >
+                            Workspace Glimpse
+                          </span>
+                          <span
+                            className={`text-xs font-bold truncate relative z-20 ${
+                              darkMode ? 'text-white' : 'text-slate-950'
+                            }`}
+                          >
+                            {displayGlimpseWorkspace.name}
+                          </span>
+                          <span className={`text-xs hidden sm:inline relative z-20 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                            ·
+                          </span>
+                          <span className={`text-xs hidden sm:inline relative z-20 font-medium ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+                            {displayGlimpseWorkspace.mode === 'onenote-only'
+                              ? `${displayGlimpseWorkspace.notebooks?.length || 0} Aether-Note Books · ${displayGlimpseWorkspace.notebooks?.[0]?.sections?.length || 0} Sections`
+                              : `${displayGlimpseWorkspace.sources?.length || 0} Sources · ${displayGlimpseWorkspace.notebooks?.length || 0} Aether-Note Books · ${displayGlimpseWorkspace.conversations?.length || 0} Gemini Dialogs`}
+                          </span>
+                        </div>
 
-                        <motion.div
-                          key={hoveredWorkspace.id}
-                          initial={{ y: 8, opacity: 0 }}
-                          animate={{ y: 0, opacity: 1 }}
-                          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                          className="max-w-[1720px] mx-auto px-4 sm:px-8 flex flex-col md:flex-row items-center justify-between gap-4 relative z-20 isolate"
-                        >
-                          <div className="flex items-center gap-3 min-w-0 relative z-20 isolate">
-                            <span
-                              className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0 relative z-20"
-                              style={{
-                                backgroundColor: `${activePalette.primary}15`,
-                                borderColor: `${activePalette.primary}40`,
-                                color: activePalette.primary,
-                              }}
-                            >
-                              Workspace Glimpse
-                            </span>
-                            <span
-                              className={`text-xs font-bold truncate relative z-20 ${
-                                darkMode ? 'text-white' : 'text-slate-950'
-                              }`}
-                            >
-                              {hoveredWorkspace.name}
-                            </span>
-                            <span className={`text-xs hidden sm:inline relative z-20 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                              ·
-                            </span>
-                            <span className={`text-xs hidden sm:inline relative z-20 font-medium ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
-                              {hoveredWorkspace.mode === 'onenote-only'
-                                ? `${hoveredWorkspace.notebooks?.length || 0} Aether-Note Books · ${hoveredWorkspace.notebooks?.[0]?.sections?.length || 0} Sections`
-                                : `${hoveredWorkspace.sources?.length || 0} Sources · ${hoveredWorkspace.notebooks?.length || 0} Aether-Note Books · ${hoveredWorkspace.conversations?.length || 0} Gemini Dialogs`}
-                            </span>
-                          </div>
-
-                          {/* Miniature Layout Representation */}
-                          <div className="flex items-center gap-2 relative z-20 isolate">
-                            {hoveredWorkspace.mode !== 'onenote-only' && (
-                              <div
-                                className={`px-3 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 relative z-20 shadow-xs ${
-                                  darkMode ? 'bg-slate-900/80 text-slate-200' : 'bg-white/90 text-slate-800'
-                                }`}
-                                style={{ borderColor: `${activePalette.primary}35` }}
-                              >
-                                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: activePalette.primary }} />
-                                <span className="truncate max-w-[180px]">
-                                  Aether Studio: {hoveredWorkspace.sources?.[0]?.title?.slice(0, 22) || 'No sources added'}
-                                </span>
-                              </div>
-                            )}
-
+                        {/* Miniature Layout Representation */}
+                        <div className="flex items-center gap-2 relative z-20">
+                          {displayGlimpseWorkspace.mode !== 'onenote-only' && (
                             <div
                               className={`px-3 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 relative z-20 shadow-xs ${
                                 darkMode ? 'bg-slate-900/80 text-slate-200' : 'bg-white/90 text-slate-800'
                               }`}
                               style={{ borderColor: `${activePalette.primary}35` }}
                             >
-                              <FileText className="w-3 h-3 text-cyan-400 shrink-0" />
+                              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: activePalette.primary }} />
                               <span className="truncate max-w-[180px]">
-                                Aether-Note: {hoveredWorkspace.notebooks?.[0]?.title?.slice(0, 22) || 'No notebooks added'}
+                                Aether Studio: {displayGlimpseWorkspace.sources?.[0]?.title?.slice(0, 22) || 'No sources added'}
                               </span>
                             </div>
+                          )}
+
+                          <div
+                            className={`px-3 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 relative z-20 shadow-xs ${
+                              darkMode ? 'bg-slate-900/80 text-slate-200' : 'bg-white/90 text-slate-800'
+                            }`}
+                            style={{ borderColor: `${activePalette.primary}35` }}
+                          >
+                            <FileText className="w-3 h-3 text-cyan-400 shrink-0" />
+                            <span className="truncate max-w-[180px]">
+                              Aether-Note: {displayGlimpseWorkspace.notebooks?.[0]?.title?.slice(0, 22) || 'No notebooks added'}
+                            </span>
                           </div>
-                        </motion.div>
+                        </div>
                       </div>
-                    </motion.div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </motion.div>
 

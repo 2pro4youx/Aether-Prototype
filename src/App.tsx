@@ -740,7 +740,6 @@ export default function App() {
   const flushStudyCountersRef = useRef<((persist?: boolean) => void) | null>(null);
   const [pendingHeaderTab, setPendingHeaderTab] = useState<ActiveTab | null>(null);
   const [pendingStudioSurface, setPendingStudioSurface] = useState<'gemini' | 'notebooklm' | 'onenote' | null>(null);
-  const [isWorkspaceSwitchPending, setIsWorkspaceSwitchPending] = useState(false);
   const windowBlurTimersRef = useRef<{
     outTimer: number | null;
     holdTimer: number | null;
@@ -890,7 +889,6 @@ export default function App() {
             if (blurTransitionSeqRef.current !== seq) return;
             timers.inTimer = null;
             windowBlurPhaseRef.current = 'idle';
-            setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
             setWindowBlurSnapshot('idle', baseTimings, 'default');
             window.requestAnimationFrame(() => invalidateCachedRectsRef.current?.());
           }, timings.inCleanupMs);
@@ -6918,7 +6916,6 @@ export default function App() {
       scheduleWorkspaceViewMemoryFlush();
 
       setSurfaceTransitionMode('frost');
-      setIsWorkspaceSwitchPending(true);
       scheduleWindowBlurCommit(
         () => {
           if (hasValidWorkspaceId && log.workspaceId) {
@@ -7931,7 +7928,6 @@ export default function App() {
     pendingClosedActiveWsIdRef.current = null;
     setSurfaceTransitionMode('frost');
     setIsWorkspaceSelectorOpen(false);
-    setIsWorkspaceSwitchPending(true);
     // Smoothly fade out the outgoing stage first, commit heavy workspace switch invisibly behind hold, then glide in cleanly
     scheduleWindowBlurCommit(
       () => {
@@ -8068,7 +8064,6 @@ export default function App() {
       pendingClosedActiveWsIdRef.current = null;
       setSurfaceTransitionMode('frost');
       setIsWorkspaceSelectorOpen(false);
-      setIsWorkspaceSwitchPending(true);
       scheduleWindowBlurCommit(
         () => {
           setWorkspaces((prev) => [newWs, ...prev]);
@@ -9588,7 +9583,6 @@ export default function App() {
       isGeminiOpenRef.current
     ) {
       setSurfaceTransitionMode('frost');
-      setIsWorkspaceSwitchPending(true);
       scheduleWindowBlurCommit(
         () => {
           setActiveWorkspaceId('');
@@ -9640,7 +9634,6 @@ export default function App() {
   const handleOpenOneNoteModal = useCallback(() => {
     if (isOneNoteOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
-    setIsWorkspaceSwitchPending(true);
     scheduleWindowBlurCommit(
       () => {
         setIsGeminiWorkspaceOpen(false);
@@ -9653,7 +9646,6 @@ export default function App() {
   const handleCloseOneNoteModal = useCallback(() => {
     if (!isOneNoteOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
-    setIsWorkspaceSwitchPending(true);
     scheduleWindowBlurCommit(
       () => {
         setIsOneNoteOpen(false);
@@ -9665,7 +9657,6 @@ export default function App() {
   const handleOpenGeminiModal = useCallback(() => {
     if (isGeminiOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
-    setIsWorkspaceSwitchPending(true);
     scheduleWindowBlurCommit(
       () => {
         setIsOneNoteOpen(false);
@@ -9678,7 +9669,6 @@ export default function App() {
   const handleCloseGeminiModal = useCallback(() => {
     if (!isGeminiOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
-    setIsWorkspaceSwitchPending(true);
     scheduleWindowBlurCommit(
       () => {
         setIsGeminiWorkspaceOpen(false);
@@ -9708,7 +9698,6 @@ export default function App() {
       }
 
       setSurfaceTransitionMode('frost');
-      setIsWorkspaceSwitchPending(true);
 
       scheduleWindowBlurCommit(
         () => {
@@ -9791,7 +9780,6 @@ export default function App() {
 
     setSurfaceTransitionMode('frost');
     setIsWorkspaceSelectorOpen(false);
-    setIsWorkspaceSwitchPending(true);
     scheduleWindowBlurCommit(
       () => {
         isApplyingNavBackRef.current = true;
@@ -9968,7 +9956,6 @@ export default function App() {
 
     setSurfaceTransitionMode('frost');
     setIsWorkspaceSelectorOpen(false);
-    setIsWorkspaceSwitchPending(true);
 
     if (target.kind === 'workspace') {
       const targetWs = workspacesRef.current.find((w) => w.id === target!.workspaceId);
@@ -10152,7 +10139,6 @@ export default function App() {
       const closedActiveId = pendingClosedActiveWsIdRef.current;
       pendingClosedActiveWsIdRef.current = null;
       setSurfaceTransitionMode('frost');
-      setIsWorkspaceSwitchPending(true);
       scheduleWindowBlurCommit(
         () => {
           if (tab === 'library') {
@@ -10315,7 +10301,6 @@ export default function App() {
       pendingClosedActiveWsIdRef.current = null;
       setSurfaceTransitionMode('frost');
       setIsWorkspaceSelectorOpen(false);
-      setIsWorkspaceSwitchPending(true);
 
       const wasInWorkspace = activeTabRef.current === 'notebooklm';
       scheduleWindowBlurCommit(
@@ -13888,7 +13873,6 @@ export default function App() {
           <div
             onClick={() => {
               setSurfaceTransitionMode('frost');
-              setIsWorkspaceSwitchPending(true);
               scheduleWindowBlurCommit(
                 () => {
                   setIsOneNoteOpen(false);
@@ -13996,8 +13980,7 @@ export default function App() {
                 isWorkspaceSelectorOpen ||
                 isCreateModalOpen ||
                 activeTab === 'lander' ||
-                isMetaverseEdit ||
-                isWorkspaceSwitchPending
+                isMetaverseEdit
               }
               windowKey={`${activeTab}:${activeWorkspace?.id || ''}:${
                 isOneNoteOpen ? 'onenote' : isGeminiWorkspaceOpen ? 'gemini' : 'main'

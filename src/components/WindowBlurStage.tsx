@@ -99,22 +99,28 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
       if (phase === 'out') {
         stageStyle = {
           opacity: 0,
-          transform: 'translate3d(0, 5px, 0)',
+          transform: 'translate3d(0, 4px, 0)',
+          backfaceVisibility: 'hidden',
+          willChange: 'opacity, transform',
           transition:
-            'opacity 0.14s cubic-bezier(0.32, 0, 0.24, 1), transform 0.14s cubic-bezier(0.32, 0, 0.24, 1)',
+            'opacity 0.13s cubic-bezier(0.32, 0, 0.24, 1), transform 0.13s cubic-bezier(0.32, 0, 0.24, 1)',
         };
       } else if (phase === 'hold') {
         stageStyle = {
           opacity: 0,
-          transform: 'translate3d(0, -4px, 0)',
+          transform: 'translate3d(0, -3px, 0)',
+          backfaceVisibility: 'hidden',
+          willChange: 'opacity, transform',
           transition: 'none',
         };
       } else {
         stageStyle = {
           opacity: 1,
           transform: 'translate3d(0, 0, 0)',
+          backfaceVisibility: 'hidden',
+          willChange: 'opacity, transform',
           transition:
-            'opacity 0.21s cubic-bezier(0.22, 1, 0.36, 1), transform 0.21s cubic-bezier(0.22, 1, 0.36, 1)',
+            'opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1), transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)',
         };
       }
     } else if (phase === 'out') {
@@ -123,14 +129,18 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
         : 'cubic-bezier(0.32, 0, 0.24, 1)';
       stageStyle = {
         opacity: 0,
-        transition: `opacity ${timings.outSec}s ${ease}`,
-        willChange: 'opacity',
+        transform: 'translate3d(0, 6px, 0)',
+        backfaceVisibility: 'hidden',
+        willChange: 'opacity, transform',
+        transition: `opacity ${timings.outSec}s ${ease}, transform ${timings.outSec}s ${ease}`,
       };
     } else if (phase === 'hold') {
       stageStyle = {
         opacity: 0,
+        transform: 'translate3d(0, -5px, 0)',
+        backfaceVisibility: 'hidden',
+        willChange: 'opacity, transform',
         transition: 'none',
-        willChange: 'opacity',
       };
     } else {
       // phase === 'in'
@@ -139,8 +149,10 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
         : 'cubic-bezier(0.22, 1, 0.36, 1)';
       stageStyle = {
         opacity: 1,
-        transition: `opacity ${timings.inSec}s ${ease}`,
-        willChange: 'opacity',
+        transform: 'translate3d(0, 0, 0)',
+        backfaceVisibility: 'hidden',
+        willChange: 'opacity, transform',
+        transition: `opacity ${timings.inSec}s ${ease}, transform ${timings.inSec}s ${ease}`,
       };
     }
 
@@ -192,6 +204,7 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
         mergedStyle = {
           ...style,
           opacity: 0,
+          transform: 'none',
           transition: 'none',
           willChange: 'auto',
         };
@@ -200,15 +213,19 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
           mergedStyle = {
             ...style,
             opacity: 0,
-            transform: 'translate3d(0, 5px, 0)',
+            transform: 'translate3d(0, 4px, 0)',
+            backfaceVisibility: 'hidden',
+            willChange: 'opacity, transform',
             transition:
-              'opacity 0.14s cubic-bezier(0.32, 0, 0.24, 1), transform 0.14s cubic-bezier(0.32, 0, 0.24, 1)',
+              'opacity 0.13s cubic-bezier(0.32, 0, 0.24, 1), transform 0.13s cubic-bezier(0.32, 0, 0.24, 1)',
           };
         } else if (phase === 'hold') {
           mergedStyle = {
             ...style,
             opacity: 0,
-            transform: 'translate3d(0, -4px, 0)',
+            transform: 'translate3d(0, -3px, 0)',
+            backfaceVisibility: 'hidden',
+            willChange: 'opacity, transform',
             transition: 'none',
           };
         } else {
@@ -216,9 +233,11 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
             ...style,
             opacity: 1,
             transform: 'translate3d(0, 0, 0)',
+            backfaceVisibility: 'hidden',
+            willChange: phase === 'in' ? 'opacity, transform' : 'auto',
             transition:
               phase === 'in'
-                ? 'opacity 0.21s cubic-bezier(0.22, 1, 0.36, 1), transform 0.21s cubic-bezier(0.22, 1, 0.36, 1)'
+                ? 'opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1), transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)'
                 : undefined,
           };
         }
@@ -229,15 +248,19 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
         mergedStyle = {
           ...style,
           opacity: 0,
-          transition: `opacity ${timings.outSec}s ${ease}`,
-          willChange: 'opacity',
+          transform: 'translate3d(0, 6px, 0)',
+          backfaceVisibility: 'hidden',
+          willChange: 'opacity, transform',
+          transition: `opacity ${timings.outSec}s ${ease}, transform ${timings.outSec}s ${ease}`,
         };
       } else if (phase === 'hold') {
         mergedStyle = {
           ...style,
           opacity: 0,
+          transform: 'translate3d(0, -5px, 0)',
+          backfaceVisibility: 'hidden',
+          willChange: 'opacity, transform',
           transition: 'none',
-          willChange: 'opacity',
         };
       } else if (phase === 'in') {
         const ease = isWorkspaceOpen
@@ -246,14 +269,17 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
         mergedStyle = {
           ...style,
           opacity: 1,
-          transition: `opacity ${timings.inSec}s ${ease}`,
-          willChange: 'opacity',
+          transform: 'translate3d(0, 0, 0)',
+          backfaceVisibility: 'hidden',
+          willChange: 'opacity, transform',
+          transition: `opacity ${timings.inSec}s ${ease}, transform ${timings.inSec}s ${ease}`,
         };
       } else {
-        // phase === 'idle' — always guarantee opacity: 1 when open
+        // phase === 'idle' — settled state
         mergedStyle = {
           ...style,
           opacity: 1,
+          transform: 'none',
         };
       }
     }

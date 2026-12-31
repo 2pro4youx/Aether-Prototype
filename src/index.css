@@ -204,6 +204,21 @@ body {
     background-color 0.24s ease;
 }
 
+/* Pause nested glass hover transitions & backdrop readback thrashing during root window cross-transitions */
+html[data-window-transitioning="true"] [data-window-blur-stage] .liquid-glass,
+html[data-window-transitioning="true"] [data-window-blur-stage] .liquid-glass-tile,
+html[data-window-transitioning="true"] [data-window-blur-stage] .glow-button {
+  transition: none !important;
+}
+
+html[data-window-transitioning="true"] [data-window-blur-stage] .liquid-glass::before,
+html[data-window-transitioning="true"] [data-window-blur-stage] .liquid-glass::after,
+html[data-window-transitioning="true"] [data-window-blur-stage] .liquid-glass-tile::before,
+html[data-window-transitioning="true"] [data-window-blur-stage] .liquid-glass-tile::after {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
 /* Floating overlays get GPU-tuned frosted glass refraction (single pass) */
 .floating-gemini-tile {
   -webkit-backdrop-filter: blur(14px) saturate(1.35);
@@ -214,12 +229,12 @@ body {
   contain: layout style;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.68) 0%,
-    rgba(241, 245, 249, 0.56) 55%,
-    rgba(255, 255, 255, 0.64) 100%
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(241, 245, 249, 0.60) 55%,
+    rgba(255, 255, 255, 0.68) 100%
   ) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(1.35) !important;
-  backdrop-filter: blur(12px) saturate(1.35) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.28) !important;
+  backdrop-filter: blur(10px) saturate(1.28) !important;
   --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.25) * var(--glow-opacity-multiplier, 0.95) * 1.38) !important;
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.56) * var(--glow-opacity-multiplier, 0.95) * 1.22) !important;
 }
@@ -227,14 +242,42 @@ body {
 .dark .workspace-studio-panel {
   background: linear-gradient(
     180deg,
-    rgba(19, 28, 52, 0.66) 0%,
-    rgba(9, 14, 30, 0.58) 55%,
-    rgba(14, 21, 40, 0.68) 100%
+    rgba(19, 28, 52, 0.72) 0%,
+    rgba(9, 14, 30, 0.64) 55%,
+    rgba(14, 21, 40, 0.74) 100%
   ) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(1.35) !important;
-  backdrop-filter: blur(12px) saturate(1.35) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.28) !important;
+  backdrop-filter: blur(10px) saturate(1.28) !important;
   --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.32) * var(--glow-opacity-multiplier, 0.95) * 1.38) !important;
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.69) * var(--glow-opacity-multiplier, 0.95) * 1.22) !important;
+}
+
+/* Pause full-panel Gaussian backdrop readback ONLY during the sub-second y-axis slide so translation hits locked 60-120Hz */
+html[data-workspace-studio-sliding="true"] .workspace-studio-panel {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(241, 245, 249, 0.82) 55%,
+    rgba(255, 255, 255, 0.86) 100%
+  ) !important;
+}
+
+html[data-workspace-studio-sliding="true"].dark .workspace-studio-panel {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: linear-gradient(
+    180deg,
+    rgba(15, 23, 44, 0.88) 0%,
+    rgba(9, 14, 30, 0.84) 55%,
+    rgba(12, 19, 36, 0.90) 100%
+  ) !important;
+}
+
+/* Let Framer Motion own transform on Workspace Studio subcards so CSS transition never fights spring hover/drag */
+.workspace-studio-panel .workspace-studio-subcard {
+  transition: border-color 0.16s ease, background-color 0.16s ease !important;
 }
 
 /* Pre-rasterized GPU spotlight disc for Workspace Studio background (0 gradient repaints on cursor move) */
