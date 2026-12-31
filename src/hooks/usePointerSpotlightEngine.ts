@@ -4,6 +4,7 @@ import { LOW_END_MODE_ATTR, LOW_END_MODE_CHANGE_EVENT } from '../utils/lowEndMod
 
 export const GLOW_MULTIPLIER_STORAGE_KEY = 'aether_glow_multiplier_v3';
 export const GLOW_MULTIPLIER_CHANGE_EVENT = 'aether-glow-multiplier-change';
+export const SPOTLIGHT_TRACK_FRAME_EVENT = 'aether-spotlight-track-frame';
 
 interface UsePointerSpotlightEngineOptions {
   activeTabRef: React.MutableRefObject<ActiveTab>;
@@ -1160,6 +1161,14 @@ export function usePointerSpotlightEngine({
 
     invalidateCachedRectsRef.current = invalidateCachedRects;
 
+    let lastFrameTrackTs = 0;
+    const handleTrackMotionFrame = () => {
+      const now = performance.now();
+      if (now - lastFrameTrackTs < 8) return;
+      lastFrameTrackTs = now;
+      invalidateCachedRects();
+    };
+
     let spotlightListenersAttached = false;
     const attachSpotlightListeners = () => {
       if (spotlightListenersAttached) return;
@@ -1170,6 +1179,7 @@ export function usePointerSpotlightEngine({
       window.addEventListener('click', handleClickInvalidateRect, { capture: true, passive: true });
       window.addEventListener('scroll', handleScrollGlow, { capture: true, passive: true });
       window.addEventListener('resize', invalidateCachedRects, { passive: true });
+      window.addEventListener(SPOTLIGHT_TRACK_FRAME_EVENT, handleTrackMotionFrame, { passive: true });
       window.addEventListener('pointerup', handlePointerUp, { capture: true });
       window.addEventListener('pointercancel', handlePointerCancel, { capture: true });
       window.addEventListener('blur', handlePointerCancel);
@@ -1185,6 +1195,7 @@ export function usePointerSpotlightEngine({
       window.removeEventListener('click', handleClickInvalidateRect, { capture: true });
       window.removeEventListener('scroll', handleScrollGlow, { capture: true });
       window.removeEventListener('resize', invalidateCachedRects);
+      window.removeEventListener(SPOTLIGHT_TRACK_FRAME_EVENT, handleTrackMotionFrame);
       window.removeEventListener('pointerup', handlePointerUp, { capture: true });
       window.removeEventListener('pointercancel', handlePointerCancel, { capture: true });
       window.removeEventListener('blur', handlePointerCancel);

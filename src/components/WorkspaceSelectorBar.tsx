@@ -18,6 +18,7 @@ import { motion, AnimatePresence, Reorder, useDragControls } from 'motion/react'
 import { Workspace, ColorPalette } from '../types';
 import { useSmoothHoverHorizontalScroll } from '../hooks/useSmoothHoverHorizontalScroll';
 import { useLowEndMode } from '../utils/lowEndMode';
+import { SPOTLIGHT_TRACK_FRAME_EVENT } from '../hooks/usePointerSpotlightEngine';
 
 interface WorkspaceSelectorBarProps {
   isOpen: boolean;
@@ -687,6 +688,16 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
               y: '-100%',
               opacity: 0.85,
               transition: { duration: lowEndMode ? 0.18 : 0.36, ease: [0.32, 0, 0.24, 1] },
+            }}
+            onUpdate={() => {
+              if (!lowEndMode && typeof window !== 'undefined') {
+                window.dispatchEvent(new Event(SPOTLIGHT_TRACK_FRAME_EVENT));
+              }
+            }}
+            onAnimationComplete={() => {
+              if (!lowEndMode && typeof window !== 'undefined') {
+                window.dispatchEvent(new Event(SPOTLIGHT_TRACK_FRAME_EVENT));
+              }
             }}
             style={{ willChange: 'transform, opacity', transform: 'translate3d(0, 0, 0)' }}
             className={`relative z-10 w-full ${isOpen ? 'pointer-events-auto' : 'pointer-events-none'}`}
