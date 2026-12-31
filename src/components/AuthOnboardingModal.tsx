@@ -28,6 +28,7 @@ import {
 import { setGoogleCalendarAccessToken } from '../utils/googleCalendarSync';
 import { extractFirstName } from '../utils/personalization';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { LegalDocsModal, LegalDocTab } from './LegalDocsModal';
 
 interface AuthOnboardingModalProps {
   isOpen: boolean;
@@ -93,6 +94,7 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
     message: string;
   } | null>(null);
   const [isCopiedSuccess, setIsCopiedSuccess] = useState(false);
+  const [legalDocTab, setLegalDocTab] = useState<LegalDocTab | null>(null);
 
   // Initialize key ONLY from active Firebase user or user manual storage
   useEffect(() => {
@@ -544,11 +546,30 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
               </button>
             </div>
 
-            {/* Privacy footnote */}
+            {/* Privacy footnote & Legal Links */}
             <div className="space-y-1.5 pt-1 text-center">
               <p className="text-[11px] text-slate-500 font-mono">
                 Google Sign-In securely syncs your notes, workspaces &amp; chats across devices. Guest mode stays local on this browser.
               </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setLegalDocTab('privacy')}
+                  className="underline hover:opacity-80 cursor-pointer"
+                  style={{ color: activePalette.primary }}
+                >
+                  Privacy Policy
+                </button>
+                <span className="text-slate-500">·</span>
+                <button
+                  type="button"
+                  onClick={() => setLegalDocTab('terms')}
+                  className="underline hover:opacity-80 cursor-pointer"
+                  style={{ color: activePalette.primary }}
+                >
+                  Terms &amp; Conditions
+                </button>
+              </div>
             </div>
           </div>
         ) : step === 'guest-name' ? (
@@ -957,6 +978,14 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
           </div>
         )}
       </div>
+
+      <LegalDocsModal
+        isOpen={Boolean(legalDocTab)}
+        initialTab={legalDocTab || 'privacy'}
+        onClose={() => setLegalDocTab(null)}
+        darkMode={darkMode}
+        activePalette={activePalette}
+      />
     </div>
   );
 };

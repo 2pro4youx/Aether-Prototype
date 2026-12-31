@@ -216,9 +216,9 @@ export function useEclipseSuggestionsEnabled(): [boolean, (next: boolean) => voi
   return [enabled, update];
 }
 
-export function dispatchOpenEclipseWithPrompt(prompt: string): void {
+export function dispatchOpenEclipseWithPrompt(prompt: string, autoSend = false): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(
-    new CustomEvent(OPEN_ECLIPSE_WITH_PROMPT_EVENT, { detail: { prompt } })
+    new CustomEvent(OPEN_ECLIPSE_WITH_PROMPT_EVENT, { detail: { prompt, autoSend } })
   );
 }

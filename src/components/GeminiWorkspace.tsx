@@ -136,6 +136,11 @@ import {
   buildModuleSynthesisContext,
   buildSectionAndPagesFromMarkdownSynthesis,
 } from '../utils/moduleSynthesis';
+import {
+  linkifyTaggedSourcesInMarkdown,
+  findReferencedSourcesInMarkdown,
+  resolveWorkspaceSourceFromTag,
+} from '../utils/sourceLinks';
 
 interface GeminiWorkspaceProps {
   workspaceId?: string;
@@ -1551,9 +1556,14 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
             })
           : '';
 
+      const sourceCitationNote =
+        activeWorkspaceSources.length > 0
+          ? `[SOURCE CITATION RULE]: When referencing or quoting any workspace source, cite its exact title cleanly as **[Source: Exact Title]** or **[Exact Title](#aether-source:Exact%20Title)** so the user can click straight to that document.\n\n`
+          : '';
+
       const finalMessageToSend = oneNotePrefix
-        ? `${oneNotePrefix}User Message:\n${promptWithContext}`
-        : promptWithContext;
+        ? `${oneNotePrefix}${sourceCitationNote}User Message:\n${promptWithContext}`
+        : `${sourceCitationNote}${promptWithContext}`;
 
       // Strict per-conversation history: ONLY messages inside this exact conversation (empty [] on new chats)
       const isolatedHistory = targetConv.messages
@@ -1826,6 +1836,41 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
   const handleDismissPendingNotesRef = useRef(handleDismissPendingNotes);
   handleDismissPendingNotesRef.current = handleDismissPendingNotes;
 
+  const workspaceSourcesRef = useRef<NotebookSource[] | undefined>(workspaceSources);
+  workspaceSourcesRef.current = workspaceSources;
+  const handleOpenTaggedSource = useCallback(async (target: string) => {
+    const matched = resolveWorkspaceSourceFromTag(target, workspaceSourcesRef.current);
+    if (!matched) return;
+    let hydratedDataUrl = matched.dataUrl;
+    if (!hydratedDataUrl) {
+      try {
+        hydratedDataUrl = (await getSourceBinary(matched.id)) || undefined;
+      } catch {
+        hydratedDataUrl = undefined;
+      }
+    }
+    const isImg = Boolean(
+      matched.isImage ||
+        matched.mimeType?.startsWith('image/') ||
+        hydratedDataUrl?.startsWith('data:image/')
+    );
+    const mimeType =
+      matched.mimeType ||
+      (matched.type === 'pdf' ? 'application/pdf' : isImg ? 'image/png' : 'text/plain');
+    setViewingAttachment({
+      id: matched.id,
+      name: matched.title,
+      type: mimeType,
+      size: (matched.words || 0) * 6,
+      sizeFormatted: matched.words ? `${matched.words.toLocaleString()} words` : 'Workspace Source',
+      isImage: isImg,
+      dataUrl: hydratedDataUrl,
+      textContent: matched.fullContent || matched.excerpt || undefined,
+    });
+  }, []);
+  const handleOpenTaggedSourceRef = useRef(handleOpenTaggedSource);
+  handleOpenTaggedSourceRef.current = handleOpenTaggedSource;
+
   const activeModelObj = SUPPORTED_MODELS.find((m) => m.id === selectedModel) || SUPPORTED_MODELS[0];
 
   // Memoize rendered thread so typing in inputMessage never re-renders all Markdown/KaTeX messages
@@ -1837,6 +1882,12 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       <AnimatePresence key={threadSwitchKey} initial={false}>
         {currentMessages.map((msg) => {
           const isUser = msg.role === 'user';
+          const displayContent = isUser
+            ? msg.content
+            : linkifyTaggedSourcesInMarkdown(msg.content, workspaceSources);
+          const referencedSources = isUser
+            ? []
+            : findReferencedSourcesInMarkdown(msg.content, workspaceSources);
           return (
             <motion.div
               key={msg.id}
@@ -2039,10 +2090,34 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
 
                 {/* Rich Markdown & KaTeX Math Renderer */}
                 <MarkdownRenderer
-                  content={msg.content}
+                  content={displayContent}
                   darkMode={darkMode}
                   isUser={isUser}
+                  onSourceTagClick={(target) => void handleOpenTaggedSourceRef.current(target)}
                 />
+
+                {/* Clickable Tagged Source Redirect Chips */}
+                {!isUser && referencedSources.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    {referencedSources.map((src) => (
+                      <button
+                        key={src.id}
+                        type="button"
+                        onClick={() => void handleOpenTaggedSourceRef.current(src.id)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
+                          darkMode
+                            ? 'bg-sky-500/12 border-sky-400/35 text-sky-200 hover:bg-sky-500/20'
+                            : 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
+                        }`}
+                        title={`Open source "${src.title}"`}
+                      >
+                        <FileText className="w-3 h-3 shrink-0" />
+                        <span className="truncate max-w-[220px]">{src.title}</span>
+                        <ExternalLink className="w-2.5 h-2.5 opacity-75 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {/* Proposed Aether-Note Section & Pages 1-click Confirmation Card */}
                 {!isUser &&
@@ -2223,7 +2298,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
         })}
       </AnimatePresence>
     );
-  }, [currentMessages, darkMode, activePalette.id, activePalette.primary, activePalette.accent, geminiName, workspaceId, copiedMsgId]);
+  }, [currentMessages, darkMode, activePalette.id, activePalette.primary, activePalette.accent, geminiName, workspaceId, copiedMsgId, workspaceSources]);
 
   return (
     <>

@@ -44,6 +44,7 @@ import {
   Activity,
   WifiOff,
   Zap,
+  Shield,
 } from 'lucide-react';
 import {
   PALETTES,
@@ -119,6 +120,7 @@ import {
 } from '../hooks/usePointerSpotlightEngine';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { PWAInstallButton } from './PWAInstallButton';
+import { LegalDocsModal, LegalDocTab } from './LegalDocsModal';
 
 export type SettingsTabId = 'general' | 'gemini-model' | 'gemini-personalization' | 'nightcore-mouse';
 
@@ -978,6 +980,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   const [eclipseEnabled, setEclipseEnabled] = useEclipseEnabled();
   const [eclipseAutoConfirm, setEclipseAutoConfirm] = useEclipseAutoConfirm();
   const [eclipseSuggestionsEnabled, setEclipseSuggestionsEnabled] = useEclipseSuggestionsEnabled();
+  const [legalDocTab, setLegalDocTab] = useState<LegalDocTab | null>(null);
   const [localGlowMultiplier, setLocalGlowMultiplier] = useState<number>(() => {
     if (typeof glowMultiplierProp === 'number') return clampGlowMultiplier(glowMultiplierProp);
     try {
@@ -5961,6 +5964,77 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       )}
       </div>
 
+      {/* Legal Policies & Downloadable Logo */}
+      <div className="p-3.5 md:p-4 rounded-2xl liquid-glass overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <img
+            src="/aether-logo.svg"
+            alt="Aether Logo"
+            className="w-10 h-10 rounded-xl border border-white/15 shrink-0 shadow-sm"
+          />
+          <div className="min-w-0">
+            <p className={`text-xs font-bold truncate ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
+              Legal Policies &amp; Official Brand Logo
+            </p>
+            <p className={`text-[11px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              Privacy Policy, Terms &amp; Conditions, and vector/PNG Aether emblem downloads
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setLegalDocTab('privacy')}
+            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 cursor-pointer ${
+              darkMode
+                ? 'bg-white/5 hover:bg-white/10 text-slate-200 border-white/12'
+                : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-200'
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+            <span>Privacy</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLegalDocTab('terms')}
+            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 cursor-pointer ${
+              darkMode
+                ? 'bg-white/5 hover:bg-white/10 text-slate-200 border-white/12'
+                : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-200'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+            <span>Terms</span>
+          </button>
+          <a
+            href="/aether-logo.svg"
+            download="aether-logo.svg"
+            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 cursor-pointer ${
+              darkMode
+                ? 'bg-white/5 hover:bg-white/10 text-slate-200 border-white/12'
+                : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-200'
+            }`}
+            title="Download Aether vector logo (.SVG)"
+          >
+            <Download className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+            <span>Logo .SVG</span>
+          </a>
+          <a
+            href="/pwa-512x512.png"
+            download="aether-logo-512x512.png"
+            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 cursor-pointer ${
+              darkMode
+                ? 'bg-white/5 hover:bg-white/10 text-slate-200 border-white/12'
+                : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-200'
+            }`}
+            title="Download Aether high-res logo (.PNG)"
+          >
+            <Download className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+            <span>Logo .PNG</span>
+          </a>
+        </div>
+      </div>
+
       {/* Minimal App Version */}
       <div
         className={`pt-1 text-center text-[11px] font-mono tracking-wide select-none ${
@@ -5969,6 +6043,14 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       >
         Aether v2.77
       </div>
+
+      <LegalDocsModal
+        isOpen={Boolean(legalDocTab)}
+        initialTab={legalDocTab || 'privacy'}
+        onClose={() => setLegalDocTab(null)}
+        darkMode={darkMode}
+        activePalette={activePalette}
+      />
     </div>
   );
 });

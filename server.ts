@@ -2223,6 +2223,9 @@ async function generateWithModelFallback(
         };
       }
     }
+    if (model.startsWith('gemini-4-')) {
+      delete perModelConfig.maxOutputTokens;
+    }
 
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -2514,8 +2517,9 @@ app.post('/api/gemini/faq', async (req, res) => {
       `4. "ar": provide "assertion" (Statement A) and "reason" (Statement R), "options" fixed to exact 4 classic A&R choices:\n` +
       `   ["Both A and R are true, and R is the correct explanation of A", "Both A and R are true, but R is NOT the correct explanation of A", "A is true, but R is false", "A is false, but R is true"],\n` +
       `   "correctIndex" (0..3), and "explanation".\n` +
-      `5. "qna": thorough question in "prompt", deep multi-paragraph Markdown/KaTeX "answer", 3-5 concise "keyPoints", and "sourceRef".\n` +
-      `6. "case_study": rich realistic scenario in "casePassage" grounded in source domain, overview "prompt", and 2-3 progressive "subQuestions" (each with "id", "prompt", "answer") progressing from easy core analysis to hard/vast system implications.${codingInstruction}\n\n` +
+      `5. "qna": clear, rigorous question in "prompt", well-structured 2-4 paragraph Markdown/KaTeX "answer" (deep yet concise enough to complete all ${questionCount} questions cleanly), and 3-5 crisp "keyPoints".\n` +
+      `6. "case_study": rich realistic scenario in "casePassage" grounded in source domain, overview "prompt", and 2-3 progressive "subQuestions" (each with "id", "prompt", "answer") progressing from easy core analysis to hard/vast system implications.${codingInstruction}\n` +
+      `7. CRITICAL OUTPUT RULE: Every item MUST populate "type", "difficulty", "topic", and "prompt", and for "qna" items MUST include non-empty "answer" and "keyPoints". Always return at least ${questionCount} complete items inside {"questions": [...]}.\n\n` +
       `SOURCES:\n${combinedSources}`;
 
     const faqSchema = {
@@ -2531,7 +2535,6 @@ app.post('/api/gemini/faq', async (req, res) => {
               difficulty: { type: Type.STRING, description: 'One of: easy, medium, hard' },
               topic: { type: Type.STRING },
               prompt: { type: Type.STRING },
-              sourceRef: { type: Type.STRING },
               options: { type: Type.ARRAY, items: { type: Type.STRING } },
               correctIndex: { type: Type.INTEGER },
               correctIndices: { type: Type.ARRAY, items: { type: Type.INTEGER } },
@@ -2614,56 +2617,158 @@ app.post('/api/gemini/faq', async (req, res) => {
     let modelUsed = primaryModel;
     const timeoutMs = selectedTypes.includes('coding') || questionCount >= 10 ? 145_000 : 105_000;
 
-    if (vertexKeyCache.get(apiKey) === 'aiplatform') {
-      const vertexRes = await callVertexExpressRest(
-        apiKey,
-        candidateModels[0] || primaryModel,
-        faqPrompt,
-        {
-          systemInstruction: faqSystemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: faqSchema,
-          thinkingConfig: { thinkingLevel: 'MEDIUM' },
-        },
-        {
-          candidateModels,
-          timeoutMs,
+    const parseFaqQuestionsRaw = (text: string): Array<Record<string, any>> => {
+      const stripped = String(text || '')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      if (!stripped) return [];
+
+      const extractArray = (parsedObj: any): Array<Record<string, any>> => {
+        if (Array.isArray(parsedObj)) return parsedObj.filter((x) => x && typeof x === 'object');
+        if (parsedObj && typeof parsedObj === 'object') {
+          const candidates = [parsedObj.questions, parsedObj.items, parsedObj.faq, parsedObj.qna];
+          for (const c of candidates) {
+            if (Array.isArray(c) && c.length > 0) {
+              return c.filter((x) => x && typeof x === 'object');
+            }
+          }
+          if (typeof parsedObj.prompt === 'string' || typeof parsedObj.question === 'string' || typeof parsedObj.answer === 'string') {
+            return [parsedObj];
+          }
         }
-      );
-      rawText = vertexRes.text;
-      modelUsed = vertexRes.modelUsed;
-    } else {
+        return [];
+      };
+
+      try {
+        const direct = JSON.parse(stripped);
+        const arr = extractArray(direct);
+        if (arr.length > 0) return arr;
+      } catch {
+        // Fallback to balanced scanner for truncated or wrapped JSON responses
+      }
+
+      const objMatch = stripped.match(/\{[\s\S]*\}/);
+      if (objMatch) {
+        try {
+          const parsedObj = JSON.parse(objMatch[0]);
+          const arr = extractArray(parsedObj);
+          if (arr.length > 0) return arr;
+        } catch {
+          // Proceed to balanced element extraction below
+        }
+      }
+
+      const qKeyMatch = stripped.match(/"(?:questions|items|faq|qna)"\s*:\s*\[/i);
+      const arrayStart = qKeyMatch && qKeyMatch.index !== undefined
+        ? qKeyMatch.index + qKeyMatch[0].length - 1
+        : stripped.indexOf('[');
+      if (arrayStart < 0) return [];
+
+      const salvaged: Array<Record<string, any>> = [];
+      let inString = false;
+      let escapeNext = false;
+      let depth = 0;
+      let itemStart = -1;
+
+      for (let i = arrayStart + 1; i < stripped.length; i++) {
+        const ch = stripped[i];
+        if (escapeNext) {
+          escapeNext = false;
+          continue;
+        }
+        if (ch === '\\' && inString) {
+          escapeNext = true;
+          continue;
+        }
+        if (ch === '"') {
+          inString = !inString;
+          continue;
+        }
+        if (inString) continue;
+
+        if (ch === '{') {
+          if (depth === 0) itemStart = i;
+          depth++;
+        } else if (ch === '}') {
+          depth--;
+          if (depth === 0 && itemStart >= 0) {
+            try {
+              const obj = JSON.parse(stripped.slice(itemStart, i + 1));
+              if (obj && typeof obj === 'object') salvaged.push(obj);
+            } catch {
+              // Skip malformed object
+            }
+            itemStart = -1;
+          }
+        } else if (ch === ']' && depth === 0) {
+          break;
+        }
+      }
+      return salvaged;
+    };
+
+    const runFaqModelAttempt = async (modelList: string[], overridePrompt?: string): Promise<{ text: string; modelUsed: string }> => {
+      const promptToUse = overridePrompt || faqPrompt;
+      if (vertexKeyCache.get(apiKey) === 'aiplatform') {
+        return callVertexExpressRest(
+          apiKey,
+          modelList[0] || primaryModel,
+          promptToUse,
+          {
+            systemInstruction: faqSystemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: faqSchema,
+            maxOutputTokens: 24576,
+            thinkingConfig: { thinkingLevel: 'MEDIUM' },
+          },
+          {
+            candidateModels: modelList,
+            timeoutMs,
+          }
+        );
+      }
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
       const result = await generateWithModelFallback(
         ai,
-        candidateModels[0] || primaryModel,
-        faqPrompt,
+        modelList[0] || primaryModel,
+        promptToUse,
         {
           systemInstruction: faqSystemInstruction,
           responseMimeType: 'application/json',
           responseSchema: faqSchema,
+          maxOutputTokens: 24576,
         },
         {
-          candidateModels,
+          candidateModels: modelList,
           perAttemptTimeoutMs: timeoutMs,
           thinkingLevelOverride: ThinkingLevel.MEDIUM,
         }
       );
-      rawText = (result.response.text || '').trim();
-      modelUsed = result.modelUsed;
-    }
+      return {
+        text: (result.response.text || '').trim(),
+        modelUsed: result.modelUsed,
+      };
+    };
 
-    let parsed: { questions?: Array<Record<string, any>> } = { questions: [] };
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      const match = rawText.match(/\{[\s\S]*\}/);
-      if (match) {
-        parsed = JSON.parse(match[0]);
-      }
+    const primaryAttempt = await runFaqModelAttempt(candidateModels);
+    rawText = primaryAttempt.text;
+    modelUsed = primaryAttempt.modelUsed;
+    let rawQuestions = parseFaqQuestionsRaw(rawText).slice(0, questionCount);
+
+    // Automatic single retry with flash-lite fallback if model returned empty or unparseable questions
+    if (rawQuestions.length === 0) {
+      const retryModels = Array.from(new Set([...candidateModels.slice(1), 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']));
+      const conciseFallbackPrompt =
+        `Return ONLY valid JSON matching {"questions": [...]} with ${questionCount} distinct ${selectedTypes.join('/')} questions grounded in these sources. Keep each answer concise and complete.\n\nSOURCES:\n${combinedSources.slice(0, 95_000)}`;
+      const retryAttempt = await runFaqModelAttempt(retryModels, conciseFallbackPrompt);
+      rawText = retryAttempt.text;
+      modelUsed = retryAttempt.modelUsed;
+      rawQuestions = parseFaqQuestionsRaw(rawText).slice(0, questionCount);
     }
 
     const DEFAULT_AR_OPTIONS = [
@@ -2673,27 +2778,43 @@ app.post('/api/gemini/faq', async (req, res) => {
       'A is false, but R is true',
     ];
 
-    const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions.slice(0, questionCount) : [];
+    const normalizeFaqType = (raw: unknown, fallbackType: FaqType): FaqType => {
+      const cleaned = String(raw || '').trim().toLowerCase();
+      if (allowedTypeSet.has(cleaned)) return cleaned as FaqType;
+      if (cleaned === 'q&a' || cleaned === 'qa' || cleaned === 'short_answer' || cleaned === 'long_answer' || cleaned === 'subjective' || cleaned === 'open_ended') return 'qna';
+      if (cleaned === 'true_false' || cleaned === 'true-false' || cleaned === 't/f') return 'tf';
+      if (cleaned === 'assertion_reason' || cleaned === 'assertion-reason' || cleaned === 'a&r') return 'ar';
+      if (cleaned === 'case-study' || cleaned === 'case study' || cleaned === 'casestudy') return 'case_study';
+      if (cleaned === 'multiple_choice') return 'mcq';
+      if (cleaned === 'multi_select') return 'msq';
+      if (cleaned === 'code' || cleaned === 'programming') return 'coding';
+      return fallbackType;
+    };
+
     const normalizedQuestions: Array<Record<string, any>> = [];
 
     for (let i = 0; i < rawQuestions.length; i++) {
       const q = rawQuestions[i] || {};
-      const qType = allowedTypeSet.has(String(q.type || '').toLowerCase())
-        ? (String(q.type).toLowerCase() as FaqType)
-        : selectedTypes[i % selectedTypes.length];
+      const qType = normalizeFaqType(q.type, selectedTypes[i % selectedTypes.length]);
       const qDiff =
         q.difficulty === 'easy' || q.difficulty === 'medium' || q.difficulty === 'hard'
           ? q.difficulty
           : 'medium';
+
+      const promptStr = String(q.prompt || q.question || q.query || q.statement || q.title || '').trim();
+      const answerStr = String(q.answer || q.response || q.explanation || q.solution || '').trim();
+      const assertionStr = String(q.assertion || '').trim();
+      if (!promptStr && !answerStr && !assertionStr) {
+        continue;
+      }
 
       const baseItem: Record<string, any> = {
         id: typeof q.id === 'string' && q.id.trim() ? q.id.trim() : `faq-q-${i + 1}`,
         type: qType,
         difficulty: qDiff,
         topic: String(q.topic || `Topic ${i + 1}`).trim(),
-        prompt: String(q.prompt || '').trim(),
+        prompt: promptStr || assertionStr || `Question ${i + 1}`,
         explanation: typeof q.explanation === 'string' ? q.explanation.trim() : undefined,
-        sourceRef: typeof q.sourceRef === 'string' ? q.sourceRef.trim() : undefined,
       };
 
       if (qType === 'mcq') {
@@ -2723,9 +2844,9 @@ app.post('/api/gemini/faq', async (req, res) => {
       } else if (qType === 'tf') {
         baseItem.correctBoolean = typeof q.correctBoolean === 'boolean' ? q.correctBoolean : true;
       } else if (qType === 'ar') {
-        baseItem.assertion = String(q.assertion || q.prompt || '').trim();
+        baseItem.assertion = String(q.assertion || promptStr || '').trim();
         baseItem.reason = String(q.reason || '').trim();
-        if (!baseItem.prompt) {
+        if (!promptStr) {
           baseItem.prompt = 'Evaluate the Assertion (A) and Reason (R) below.';
         }
         baseItem.options =
@@ -2736,7 +2857,7 @@ app.post('/api/gemini/faq', async (req, res) => {
           ? Math.max(0, Math.min(3, q.correctIndex))
           : 0;
       } else if (qType === 'qna') {
-        baseItem.answer = String(q.answer || q.explanation || '').trim();
+        baseItem.answer = answerStr || 'See explanation grounded in your sources.';
         baseItem.keyPoints = Array.isArray(q.keyPoints)
           ? q.keyPoints.map((k: unknown) => String(k).trim()).filter(Boolean)
           : [];
@@ -2865,6 +2986,12 @@ app.post('/api/gemini/faq', async (req, res) => {
       }
 
       normalizedQuestions.push(baseItem);
+    }
+
+    if (normalizedQuestions.length === 0) {
+      return res.status(502).json({
+        error: 'The model did not return valid questions for this FAQ configuration. Please try again or switch model.',
+      });
     }
 
     return res.json({
@@ -3822,6 +3949,18 @@ app.post('/api/code/evaluate', async (req, res) => {
 
 async function startServer() {
   const isProduction = process.env.NODE_ENV === 'production';
+  const staticRoot = path.resolve(__dirname, isProduction ? 'dist' : 'public');
+
+  app.get(['/privacy', '/privacy.html'], (_req, res) => {
+    res.sendFile(path.join(staticRoot, 'privacy.html'));
+  });
+  app.get(['/terms', '/terms.html'], (_req, res) => {
+    res.sendFile(path.join(staticRoot, 'terms.html'));
+  });
+  app.get('/aether-logo.svg', (_req, res) => {
+    res.type('image/svg+xml');
+    res.sendFile(path.join(staticRoot, 'aether-logo.svg'));
+  });
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

@@ -6,12 +6,14 @@ import { runCodeSnippet, CodeRunResult } from '../utils/codeRunner';
 import { autoFenceUserCode, resolveCodeBlockMeta } from '../utils/chatCodeDetector';
 import { renderKatex, normalizeMathExpression } from '../utils/mathRenderer';
 import { cleanGeminiReply } from '../utils/geminiClient';
+import { dispatchOpenTaggedSource } from '../utils/sourceLinks';
 
 interface MarkdownRendererProps {
   content: string;
   darkMode?: boolean;
   className?: string;
   isUser?: boolean;
+  onSourceTagClick?: (target: string) => void;
 }
 
 const ALLOWED_TAGS = new Set([
@@ -203,7 +205,12 @@ function sanitizeRenderedHtml(html: string): string {
             el.removeAttribute(attr.name);
           } else {
             el.setAttribute('href', safeHref);
-            if (/^https?:/i.test(safeHref)) {
+            if (safeHref.startsWith('#aether-source:')) {
+              el.classList.add('aether-source-tag');
+              if (!el.getAttribute('title')) {
+                el.setAttribute('title', 'Click to open tagged source');
+              }
+            } else if (/^https?:/i.test(safeHref)) {
               el.setAttribute('target', '_blank');
               el.setAttribute('rel', 'noopener noreferrer nofollow');
             }
@@ -301,6 +308,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
   darkMode = true,
   className = '',
   isUser = false,
+  onSourceTagClick,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const runAbortRef = useRef<AbortController | null>(null);
@@ -387,6 +395,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
         const safeHref = sanitizeUrl(href, false);
         if (!safeHref) {
           return `<span>${text}</span>`;
+        }
+        if (safeHref.startsWith('#aether-source:')) {
+          const safeTitle = title ? ` title="${escapeHtml(title)}"` : ' title="Click to open tagged source"';
+          return `<a href="${escapeHtml(safeHref)}" class="aether-source-tag"${safeTitle}>${text}</a>`;
         }
         const safeTitle = title ? ` title="${escapeHtml(title)}"` : '';
         const isExternal = /^https?:/i.test(safeHref);
@@ -541,6 +553,28 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
   };
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const sourceAnchor = (e.target as HTMLElement).closest('a[href^="#aether-source:"]') as HTMLAnchorElement | null;
+    if (sourceAnchor) {
+      e.preventDefault();
+      e.stopPropagation();
+      const rawHref = sourceAnchor.getAttribute('href') || '';
+      const rawTarget = rawHref.slice('#aether-source:'.length);
+      let decodedTarget = rawTarget;
+      try {
+        decodedTarget = decodeURIComponent(rawTarget);
+      } catch {
+        // Keep raw target if malformed
+      }
+      if (decodedTarget) {
+        if (onSourceTagClick) {
+          onSourceTagClick(decodedTarget);
+        } else {
+          dispatchOpenTaggedSource(decodedTarget);
+        }
+      }
+      return;
+    }
+
     const runTarget = (e.target as HTMLElement).closest('[data-run-code]') as HTMLElement | null;
     if (runTarget) {
       const encoded = runTarget.getAttribute('data-run-code');

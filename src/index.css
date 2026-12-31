@@ -1535,6 +1535,27 @@ html[data-dashboard-active="true"] body::-webkit-scrollbar {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.markdown-body a.aether-source-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.05rem 0.45rem;
+  margin: 0 0.1rem;
+  border-radius: 0.45rem;
+  font-size: 0.85em;
+  font-weight: 600;
+  text-decoration: none;
+  background: color-mix(in srgb, var(--palette-primary) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--palette-primary) 38%, transparent);
+  color: var(--palette-primary);
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+  cursor: pointer;
+}
+.markdown-body a.aether-source-tag:hover {
+  background: color-mix(in srgb, var(--palette-primary) 26%, transparent);
+  border-color: color-mix(in srgb, var(--palette-primary) 65%, transparent);
+  transform: translateY(-0.5px);
+}
 
 /* Markdown dark theme adjustments */
 .markdown-dark {

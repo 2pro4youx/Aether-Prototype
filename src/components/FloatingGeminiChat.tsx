@@ -139,6 +139,11 @@ import {
   buildSectionAndPagesFromMarkdownSynthesis,
 } from '../utils/moduleSynthesis';
 import {
+  linkifyTaggedSourcesInMarkdown,
+  findReferencedSourcesInMarkdown,
+  resolveWorkspaceSourceFromTag,
+} from '../utils/sourceLinks';
+import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   ONENOTE_PROPOSAL_PROTOCOL,
   extractOneNoteDirectives,
@@ -320,6 +325,8 @@ interface EclipseMessageItemProps {
   isSavedManually: boolean;
   isCopied: boolean;
   hasOneNoteUpdater: boolean;
+  workspaceSources?: NotebookSource[];
+  onOpenTaggedSource?: (target: string) => void;
   onViewAttachment: (att: ChatAttachment) => void;
   onOpenSavedNote: (ref: SavedOneNotePageRef) => void;
   onApprovePendingNotes: (msgId: string, specs: ParsedOneNoteSpec[]) => void;
@@ -342,6 +349,8 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
   isSavedManually,
   isCopied,
   hasOneNoteUpdater,
+  workspaceSources,
+  onOpenTaggedSource,
   onViewAttachment,
   onOpenSavedNote,
   onApprovePendingNotes,
@@ -354,6 +363,14 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
   onCopyMessage,
   onDeleteMessage,
 }) => {
+  const displayMarkdown = useMemo(
+    () => (m.role === 'assistant' ? linkifyTaggedSourcesInMarkdown(m.text, workspaceSources) : m.text),
+    [m.role, m.text, workspaceSources]
+  );
+  const referencedSources = useMemo(
+    () => (m.role === 'assistant' ? findReferencedSourcesInMarkdown(m.text, workspaceSources) : []),
+    [m.role, m.text, workspaceSources]
+  );
   return (
     <div
       data-msg-id={m.id}
@@ -491,10 +508,34 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
         )}
 
         <MarkdownRenderer
-          content={m.text}
+          content={displayMarkdown}
           darkMode={darkMode}
           isUser={m.role === 'user'}
+          onSourceTagClick={onOpenTaggedSource}
         />
+
+        {/* Clickable Tagged Source Redirect Chips */}
+        {m.role === 'assistant' && referencedSources.length > 0 && onOpenTaggedSource && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {referencedSources.map((src) => (
+              <button
+                key={src.id}
+                type="button"
+                onClick={() => onOpenTaggedSource(src.id)}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold transition cursor-pointer ${
+                  darkMode
+                    ? 'bg-sky-500/12 border-sky-400/30 text-sky-200 hover:bg-sky-500/22'
+                    : 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
+                }`}
+                title={`Open "${src.title}"`}
+              >
+                <FileText className="w-3 h-3 shrink-0" />
+                <span className="truncate max-w-[170px]">{src.title}</span>
+                <ExternalLink className="w-2.5 h-2.5 opacity-75 shrink-0" />
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Interactive Saved to Aether-Note Cards */}
         {m.savedOneNotePages && m.savedOneNotePages.length > 0 && (
@@ -2171,13 +2212,27 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   useEffect(() => {
     const handleOpenWithPrompt = (ev: Event) => {
-      const prompt = (ev as CustomEvent<{ prompt?: string }>)?.detail?.prompt;
+      const detail = (ev as CustomEvent<{ prompt?: string; autoSend?: boolean }>)?.detail;
+      const prompt = detail?.prompt;
+      const autoSend = Boolean(detail?.autoSend);
       setIsTucked(false);
       setClockInitialSubView('hub');
       setIsClockViewOpen(false);
       setIsOpen(true);
       if (typeof prompt === 'string' && prompt.trim()) {
-        setInput(prompt.trim());
+        const cleaned = prompt.trim();
+        if (autoSend) {
+          setInput('');
+          window.setTimeout(() => {
+            if (handleSendRef.current) {
+              void handleSendRef.current(undefined, cleaned);
+            } else {
+              setInput(cleaned);
+            }
+          }, 40);
+        } else {
+          setInput(cleaned);
+        }
       }
     };
     const handleOpenAssistant = () => {
@@ -2929,6 +2984,37 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const handleViewAttachment = useCallback((att: ChatAttachment) => {
     setViewingAttachment(att);
+  }, []);
+
+  const handleOpenTaggedSource = useCallback(async (target: string) => {
+    const matched = resolveWorkspaceSourceFromTag(target, workspaceSourcesRef.current);
+    if (!matched) return;
+    let hydratedDataUrl = matched.dataUrl;
+    if (!hydratedDataUrl) {
+      try {
+        hydratedDataUrl = (await getSourceBinary(matched.id)) || undefined;
+      } catch {
+        hydratedDataUrl = undefined;
+      }
+    }
+    const isImg = Boolean(
+      matched.isImage ||
+        matched.mimeType?.startsWith('image/') ||
+        hydratedDataUrl?.startsWith('data:image/')
+    );
+    const mimeType =
+      matched.mimeType ||
+      (matched.type === 'pdf' ? 'application/pdf' : isImg ? 'image/png' : 'text/plain');
+    setViewingAttachment({
+      id: matched.id,
+      name: matched.title,
+      type: mimeType,
+      size: (matched.words || 0) * 6,
+      sizeFormatted: matched.words ? `${matched.words.toLocaleString()} words` : 'Workspace Source',
+      isImage: isImg,
+      dataUrl: hydratedDataUrl,
+      textContent: matched.fullContent || matched.excerpt || undefined,
+    });
   }, []);
 
   const processFiles = useCallback(async (fileList: FileList | File[]) => {
@@ -3699,6 +3785,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         }
       }
 
+      if (allActiveWorkspaceSources.length > 0) {
+        systemProtocolParts.push(
+          `[SOURCE CITATION RULE]: When referencing or quoting any workspace source, cite its exact title cleanly as **[Source: Exact Title]** or **[Exact Title](#aether-source:Exact%20Title)** so the user can click straight to that document.`
+        );
+      }
+
       if (hasNoteWriter) {
         const directoryHint = buildLiveOneNoteDirectoryPrompt(currentNotebooks, effectiveWsId);
         const activeNoteProtocol = wantsNoteAction
@@ -4007,6 +4099,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       setLoadingByWorkspace((prev) => ({ ...prev, [originWsKey]: false }));
     }
   };
+  const handleSendRef = useRef<typeof handleSend | null>(null);
+  handleSendRef.current = handleSend;
 
   const hasOneNoteUpdater = Boolean(onUpdateOneNoteNotebooks);
   const renderedEclipseMessages = useMemo(
@@ -4031,6 +4125,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             isSavedManually={Boolean(savedManualIds[m.id])}
             isCopied={copiedId === m.id}
             hasOneNoteUpdater={hasOneNoteUpdater}
+            workspaceSources={workspaceSources}
+            onOpenTaggedSource={handleOpenTaggedSource}
             onViewAttachment={handleViewAttachment}
             onOpenSavedNote={handleOpenSavedNote}
             onApprovePendingNotes={handleApprovePendingNotes}
@@ -4054,6 +4150,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       activePalette,
       savedManualIds,
       copiedId,
+      workspaceSources,
+      handleOpenTaggedSource,
       handleViewAttachment,
       handleOpenSavedNote,
       handleApprovePendingNotes,
@@ -6638,7 +6736,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           clearRetainedViewingAttachment();
           setIsViewerExpanded(false);
         }}
-        zIndexClassName="z-[110]"
+        zIndexClassName="z-[240]"
         darkMode={darkMode}
         accentHex={activePalette.primary}
         header={

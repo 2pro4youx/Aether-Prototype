@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   Minus,
   Plus,
+  Square,
 } from 'lucide-react';
 import { ColorPalette } from '../types';
 import {
@@ -46,6 +47,8 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { getReadableAccentTextColor } from '../utils/contrastUtils';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 import { useLowEndMode } from '../utils/lowEndMode';
+import { dispatchOpenEclipseWithPrompt } from '../utils/eclipseSuggestions';
+import { isAbortError } from '../utils/geminiClient';
 
 interface SourceFaqModalProps {
   isOpen: boolean;
@@ -55,7 +58,7 @@ interface SourceFaqModalProps {
   workspaceTitle: string;
   activeSources: Array<{ id?: string; title: string; content: string }>;
   selectedModelId: string;
-  onGenerateFaq: (config: SourceFaqConfig) => Promise<SourceFaqSession>;
+  onGenerateFaq: (config: SourceFaqConfig, signal?: AbortSignal) => Promise<SourceFaqSession>;
   initialSession?: SourceFaqSession | null;
   onPreviewPdf?: (session: SourceFaqSession, markdown: string) => void;
   onDownloadPdf?: (session: SourceFaqSession, markdown: string) => void;
@@ -151,6 +154,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [generateError, setGenerateError] = useState<string>('');
+  const faqAbortRef = useRef<AbortController | null>(null);
 
   // Per-question user responses & reveal state
   const [mcqDrafts, setMcqDrafts] = useState<Record<string, number>>({});
@@ -236,17 +240,41 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
     });
   };
 
+  // Abort any running FAQ generation when modal closes
+  useEffect(() => {
+    if (!isOpen && faqAbortRef.current) {
+      faqAbortRef.current.abort();
+      faqAbortRef.current = null;
+      setIsGenerating(false);
+    }
+  }, [isOpen]);
+
+  const handleStopGenerate = useCallback(() => {
+    if (faqAbortRef.current) {
+      faqAbortRef.current.abort();
+      faqAbortRef.current = null;
+    }
+    setIsGenerating(false);
+  }, []);
+
   const handleStartGenerate = async () => {
     if (isGenerating || activeSources.length === 0) return;
+    faqAbortRef.current?.abort();
+    const controller = new AbortController();
+    faqAbortRef.current = controller;
     setGenerateError('');
     setIsGenerating(true);
     try {
-      const generated = await onGenerateFaq({
-        types: selectedTypes,
-        count: faqCount,
-        difficultyMix,
-        codingLanguage,
-      });
+      const generated = await onGenerateFaq(
+        {
+          types: selectedTypes,
+          count: faqCount,
+          difficultyMix,
+          codingLanguage,
+        },
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
       if (!generated?.questions?.length) {
         throw new Error('No questions were returned by the model. Please try again.');
       }
@@ -254,13 +282,59 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
       resetInteractionMaps(generated);
       setViewMode('session');
     } catch (err) {
+      if (controller.signal.aborted || isAbortError(err)) {
+        return;
+      }
       setGenerateError(
         err instanceof Error ? err.message : 'Unable to generate Source FAQ right now.'
       );
     } finally {
+      if (faqAbortRef.current === controller) {
+        faqAbortRef.current = null;
+      }
       setIsGenerating(false);
     }
   };
+
+  const handleAskEclipseForQuestion = useCallback(
+    (q: FaqQuestionItem) => {
+      const typeLabel = FAQ_TYPE_META[q.type]?.label || q.type.toUpperCase();
+      const parts: string[] = [
+        `Help me understand and walk through this ${typeLabel} question about "${q.topic}":`,
+      ];
+      if (q.type === 'ar') {
+        if (q.assertion) parts.push(`Assertion (A): ${q.assertion}`);
+        if (q.reason) parts.push(`Reason (R): ${q.reason}`);
+      }
+      if (q.casePassage) {
+        parts.push(`Scenario:\n${q.casePassage.slice(0, 1200)}`);
+      }
+      if (q.codingTitle) {
+        parts.push(`Coding Problem: ${q.codingTitle}`);
+      }
+      if (q.prompt) {
+        parts.push(`Question:\n${q.prompt}`);
+      }
+      if (q.options && q.options.length > 0 && (q.type === 'mcq' || q.type === 'msq' || q.type === 'ar')) {
+        parts.push(
+          `Options:\n${q.options
+            .map((opt, idx) => `${String.fromCharCode(65 + idx)}. ${opt}`)
+            .join('\n')}`
+        );
+      }
+      if (q.subQuestions && q.subQuestions.length > 0) {
+        parts.push(
+          `Sub-questions:\n${q.subQuestions
+            .map((sq, idx) => `${idx + 1}. ${sq.prompt}`)
+            .join('\n')}`
+        );
+      }
+      parts.push('Explain the core intuition, step-by-step reasoning, and key pitfalls clearly.');
+      onClose();
+      dispatchOpenEclipseWithPrompt(parts.join('\n\n'), true);
+    },
+    [onClose]
+  );
 
   const activeQuestion: FaqQuestionItem | null =
     session && session.questions[activeIndex] ? session.questions[activeIndex] : null;
@@ -671,27 +745,40 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          disabled={isGenerating || activeSources.length === 0}
-          onClick={() => void handleStartGenerate()}
-          style={{
-            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-          }}
-          className="px-5 py-2.5 rounded-xl text-slate-950 font-bold text-xs shadow-lg flex items-center gap-2 hover:opacity-95 active:scale-[0.98] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {isGenerating ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Building {faqCount} Source Questions...</span>
-            </>
-          ) : (
-            <>
-              <Sparkles className="w-4 h-4" />
-              <span>Generate Source FAQ ({faqCount})</span>
-            </>
+        <div className="flex items-center gap-2">
+          {isGenerating && (
+            <button
+              type="button"
+              onClick={handleStopGenerate}
+              className="px-4 py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/45 text-rose-300 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+              title="Stop FAQ generation"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span>Stop</span>
+            </button>
           )}
-        </button>
+          <button
+            type="button"
+            disabled={isGenerating || activeSources.length === 0}
+            onClick={() => void handleStartGenerate()}
+            style={{
+              background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+            }}
+            className="px-5 py-2.5 rounded-xl text-slate-950 font-bold text-xs shadow-lg flex items-center gap-2 hover:opacity-95 active:scale-[0.98] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isGenerating ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Building {faqCount} Source Questions...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4" />
+                <span>Generate Source FAQ ({faqCount})</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
     </motion.div>
   );
@@ -910,9 +997,6 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
                     <MarkdownRenderer content={q.explanation} darkMode={darkMode} />
                   </div>
                 )}
-                {q.sourceRef && (
-                  <div className={`text-[11px] ${mutedTextClass}`}>Source: {q.sourceRef}</div>
-                )}
               </div>
             </motion.div>
           )}
@@ -1094,9 +1178,6 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
                       ))}
                     </ul>
                   </div>
-                )}
-                {q.sourceRef && (
-                  <div className={`text-[11px] ${mutedTextClass}`}>Reference: {q.sourceRef}</div>
                 )}
               </div>
             </motion.div>
@@ -1777,7 +1858,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
               transition={{ duration: 0.2, ease: MODAL_EASE }}
               className="space-y-4 max-w-4xl mx-auto"
             >
-              {/* Plain Metadata Line (Zero Pill Clutter) */}
+              {/* Plain Metadata Line (Zero Pill Clutter) + Ask Eclipse Button */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-mono flex flex-wrap items-center gap-2">
                   <span className="font-bold uppercase tracking-wider" style={{ color: accentText }}>
@@ -1788,6 +1869,21 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
                   <span className={mutedTextClass}>·</span>
                   <span className="font-semibold">{activeQuestion.topic}</span>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleAskEclipseForQuestion(activeQuestion)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0 hover:scale-[1.02] active:scale-[0.98] ${
+                    darkMode
+                      ? 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-slate-100'
+                      : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-900 shadow-xs'
+                  }`}
+                  style={{ borderColor: `${activePalette.primary}55` }}
+                  title="Open Eclipse Agent and ask about this question"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                  <span>Ask Eclipse</span>
+                </button>
               </div>
 
               {/* Prompt Title & Statement */}

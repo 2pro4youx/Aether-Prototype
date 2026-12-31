@@ -3,6 +3,8 @@
 **A fluid, flexible, and capable knowledge studio — uniting note-taking with artificial intelligence, topographic study tracking, and customizable liquid glass aesthetics.**
 
 [![License: All Rights Reserved](https://img.shields.io/badge/License-All_Rights_Reserved-dc2626?style=for-the-badge&logo=lock&logoColor=white)](#-license--legal-notice)
+[![Privacy Policy](https://img.shields.io/badge/Privacy_Policy-Local--First-0284c7?style=for-the-badge&logo=shield&logoColor=white)](./PRIVACY_POLICY.md)
+[![Terms & Conditions](https://img.shields.io/badge/Terms_%26_Conditions-Read-7c3aed?style=for-the-badge&logo=bookstack&logoColor=white)](./TERMS_AND_CONDITIONS.md)
 [![Use Case: Educational & Local Only](https://img.shields.io/badge/Purpose-Educational_%26_Local_Only-f59e0b?style=for-the-badge&logo=bookstack&logoColor=white)](#-terms-of-use)
 [![Redistribution: Prohibited](https://img.shields.io/badge/Redistribution_%26_Hosting-Strictly_Prohibited-991b1b?style=for-the-badge&logo=probot&logoColor=white)](#-terms-of-use)
 [![Milestone: Major Pre-Beta](https://img.shields.io/badge/Milestone-Pre--Beta_(v2.77)-8b5cf6?style=for-the-badge&logo=rocket&logoColor=white)](#-recent-update--v277)
@@ -37,6 +39,9 @@
 | 🛠️ **Tech Stack** | [Tech Stack](#-tech-stack) | Frontend, Express/Vite proxy & offline/cloud storage |
 | 💻 **Running Locally** | [Running Locally](#-running-locally-educational-use) | Setup instructions & environment variables |
 | 🚫 **Terms of Use** | [Terms of Use](#-terms-of-use) | Permitted educational study vs. prohibited redistribution |
+| 🛡️ **Privacy Policy** | [Privacy Policy](./PRIVACY_POLICY.md) | Local-first storage, optional Cloud Sync & BYOK Gemini keys |
+| ⚖️ **Terms & Conditions** | [Terms & Conditions](./TERMS_AND_CONDITIONS.md) | Legal terms, acceptable use & warranty notice |
+| 🎨 **Brand Logo Assets** | [SVG Logo](./public/aether-logo.svg) · [512px PNG](./public/pwa-512x512.png) | Downloadable official Aether Eclipse emblem |
 | 📜 **License & Legal Notice** | [License & Legal Notice](#-license--legal-notice) | Proprietary copyright notice |
 | 🗂️ **Previous Updates** | [Previous Updates & Release Archive](#-previous-updates--release-archive) | Synced historical changelog (`v2.76` → Pre-Beta) |
 
@@ -112,6 +117,8 @@ This codebase is shared solely so learners and reviewers can inspect the impleme
 This software and its accompanying source files are made viewable strictly for **educational purposes** and **local personal execution**. **No license or permission is granted** to edit, copy, modify, redistribute, re-upload, sublicense, or host this software or any derivative work in any environment without explicit prior written authorization from the author.
 
 ⚖️ **Legal Warning:** Unauthorized editing, re-uploading, redistribution, or hosting of this project without the author's explicit permission constitutes copyright infringement / unauthorized use and **may subject the infringing party to legal action and liability**. Such actions are strictly prohibited and strongly unadvised.
+
+📄 **Policies & Official Brand Files:** [Privacy Policy](./PRIVACY_POLICY.md) (`/privacy.html`) · [Terms & Conditions](./TERMS_AND_CONDITIONS.md) (`/terms.html`) · Download Logo: [Aether Logo (.SVG)](./public/aether-logo.svg) · [Aether Logo 512px (.PNG)](./public/pwa-512x512.png)
 
 ---
 

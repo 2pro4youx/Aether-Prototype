@@ -317,8 +317,9 @@ export function buildModuleSynthesisContext(options: {
     `3. **STEP 3 — CROSS-DOCUMENT DUPLICATE DETECTION & UNIFIED MERGE**:\n` +
     `   - Cross-check all extracted topics, definitions, formulas, examples, and sub-points across ALL sources and attachments.\n` +
     `   - Whenever repeated or overlapping material appears across multiple sources/files -> **remove duplicates completely** and **merge complementary details** from every source into ONE canonical, non-redundant mastery section per topic.\n` +
-    `4. **STEP 4 — TOPIC-BY-TOPIC MARKDOWN OUTPUT**:\n` +
-    `   - Convert the final merged, deduplicated synthesis into clean, hierarchical **Markdown** ordered logically from Topic 1 through the final topic (using ## Topic N: ..., ### Subtopics, comparison tables, KaTeX math $...$/$$...$$, and examples) so the user can understand topics one by one in Aether Studio OR save/paste directly into Aether-Note.` +
+    `4. **STEP 4 — TOPIC-BY-TOPIC MARKDOWN OUTPUT & CLICKABLE SOURCE CITATIONS**:\n` +
+    `   - Convert the final merged, deduplicated synthesis into clean, hierarchical **Markdown** ordered logically from Topic 1 through the final topic (using ## Topic N: ..., ### Subtopics, comparison tables, KaTeX math $...$/$$...$$, and examples) so the user can understand topics one by one in Aether Studio OR save/paste directly into Aether-Note.\n` +
+    `   - Whenever referencing a specific workspace document or file, cite its exact title cleanly using **[Source: Exact Source Title]** or **[Exact Source Title](#aether-source:Exact%20Source%20Title)** so the user can click straight to that source.` +
     sectionPageRule
   );
 }

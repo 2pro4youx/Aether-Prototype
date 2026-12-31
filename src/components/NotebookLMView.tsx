@@ -52,7 +52,7 @@ import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { ModeToggleButton, ModeStateIcon } from './ModeToggleButton';
 import { VoiceMicWaveformButton } from './VoiceMicWaveformButton';
-import { callGeminiChat, synthesizeStudyDocument, generateInteractiveSourceFaq, AVAILABLE_GEMINI_MODELS, getActiveGeminiApiKey } from '../utils/geminiClient';
+import { callGeminiChat, synthesizeStudyDocument, generateInteractiveSourceFaq, AVAILABLE_GEMINI_MODELS, getActiveGeminiApiKey, isAbortError } from '../utils/geminiClient';
 import type { SourceFaqConfig, SourceFaqSession } from '../types/faq';
 import { SourceFaqModal } from './SourceFaqModal';
 import { processAiMediaDirectives, buildTextPdfAttachment } from '../utils/aiMediaOutput';
@@ -116,6 +116,11 @@ import {
   buildSectionAndPagesFromMarkdownSynthesis,
 } from '../utils/moduleSynthesis';
 import {
+  linkifyTaggedSourcesInMarkdown,
+  findReferencedSourcesInMarkdown,
+  resolveWorkspaceSourceFromTag,
+} from '../utils/sourceLinks';
+import {
   getWorkspaceViewMemory,
   patchNotebookLMViewMemory,
   scheduleWorkspaceViewMemoryFlush,
@@ -178,6 +183,8 @@ interface NotebookChatMessageRowProps {
   message: ChatMessage;
   darkMode: boolean;
   activePalette: ColorPalette;
+  workspaceSources?: NotebookSource[];
+  onOpenTaggedSource?: (target: string) => void;
   onViewAttachment: (att: ChatAttachment) => void;
   onDeleteMessage: (msgId: string) => void;
   onReplyMessage?: (msg: ChatMessage) => void;
@@ -192,6 +199,8 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
     message: m,
     darkMode,
     activePalette,
+    workspaceSources,
+    onOpenTaggedSource,
     onViewAttachment,
     onDeleteMessage,
     onReplyMessage,
@@ -199,7 +208,16 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
     onSaveMessageToOneNote,
     onApprovePendingNotes,
     onDismissPendingNotes,
-  }) => (
+  }) => {
+    const displayContent = useMemo(
+      () => (m.role === 'assistant' ? linkifyTaggedSourcesInMarkdown(m.content, workspaceSources) : m.content),
+      [m.role, m.content, workspaceSources]
+    );
+    const referencedSources = useMemo(
+      () => (m.role === 'assistant' ? findReferencedSourcesInMarkdown(m.content, workspaceSources) : []),
+      [m.role, m.content, workspaceSources]
+    );
+    return (
     <motion.div
       data-msg-id={m.id}
       data-msg-role={m.role}
@@ -383,10 +401,34 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
         )}
 
         <MarkdownRenderer
-          content={m.content}
+          content={displayContent}
           darkMode={darkMode}
           isUser={m.role === 'user'}
+          onSourceTagClick={onOpenTaggedSource}
         />
+
+        {/* Clickable Tagged Source Redirect Chips */}
+        {m.role === 'assistant' && referencedSources.length > 0 && onOpenTaggedSource && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {referencedSources.map((src) => (
+              <button
+                key={src.id}
+                type="button"
+                onClick={() => onOpenTaggedSource(src.id)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
+                  darkMode
+                    ? 'bg-sky-500/12 border-sky-400/35 text-sky-200 hover:bg-sky-500/20'
+                    : 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
+                }`}
+                title={`Open source "${src.title}"`}
+              >
+                <FileText className="w-3 h-3 shrink-0" />
+                <span className="truncate max-w-[220px]">{src.title}</span>
+                <ExternalLink className="w-2.5 h-2.5 opacity-75 shrink-0" />
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Proposed Aether-Note Permission Approval Card (asks user before adding!) */}
         {m.role === 'assistant' &&
@@ -566,7 +608,8 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
         </div>
       </div>
     </motion.div>
-  )
+    );
+  }
 );
 
 export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
@@ -896,6 +939,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [inputQuery, setInputQuery] = useState<string>(() => initialWsMem?.inputDraft || '');
   const [isLoading, setIsLoading] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [activeSynthesisKind, setActiveSynthesisKind] = useState<StudioGeneratorKind | null>(null);
+  const studioAbortRef = useRef<AbortController | null>(null);
 
   const pendingPromptIdRef = useRef<string | null>(null);
   const wasLoadingRef = useRef(false);
@@ -1148,6 +1193,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    if (studioAbortRef.current) {
+      studioAbortRef.current.abort();
+      studioAbortRef.current = null;
+    }
+    setActiveSynthesisKind(null);
     scheduleWorkspaceViewMemoryFlush();
   }, [workspaceId]);
 
@@ -1816,6 +1866,17 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     [workspaceId, onOpenOneNoteNotes]
   );
 
+  const handleOpenTaggedSource = useCallback(
+    (target: string) => {
+      const matched = resolveWorkspaceSourceFromTag(target, sourcesRef.current);
+      if (!matched) return;
+      onTouchSources?.([matched.id]);
+      setSourceViewMode('iframe');
+      setPreviewSource(matched);
+    },
+    [onTouchSources]
+  );
+
   const handleSaveMessageToOneNote = useCallback(
     (msg: ChatMessage) => {
       if (!onUpdateOneNoteNotebooks || !msg.content.trim()) return;
@@ -2172,7 +2233,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           )}\n"""]\n\n`
         : '';
 
-      const finalPrompt = `${oneNoteGuidance}${groundingPrefix ? `${groundingPrefix}\n\n` : ''}${replyContextPrefix}${queryWithContext}`;
+      const sourceCitationInstruction =
+        hydratedSelectedSources.length > 0
+          ? `[SOURCE CITATION RULE]: When referencing or quoting any workspace source, cite its exact title cleanly as **[Source: Exact Title]** or **[Exact Title](#aether-source:Exact%20Title)** so the user can click straight to that source.\n\n`
+          : '';
+
+      const finalPrompt = `${oneNoteGuidance}${sourceCitationInstruction}${groundingPrefix ? `${groundingPrefix}\n\n` : ''}${replyContextPrefix}${queryWithContext}`;
 
       const recentHistory = messages
         .filter(
@@ -2495,7 +2561,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     if (selectedSources.length > 0) {
       onTouchSources?.(selectedSources.map((s) => s.id));
     }
+    studioAbortRef.current?.abort();
+    const controller = new AbortController();
+    studioAbortRef.current = controller;
     setIsSynthesizing(true);
+    setActiveSynthesisKind(type);
     try {
       const studioSourceBudget =
         type === 'module_notes' || type === 'study_guide' || type === 'briefing_doc' ? 180_000 : 220_000;
@@ -2509,7 +2579,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         sources: packedStudioSources,
         title: workspaceName?.trim() || effectiveGroundingSources[0]?.title || 'Research Synthesis',
         model: selectedModel,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
 
       const pdfAttachment =
         type === 'briefing_doc'
@@ -2547,15 +2619,31 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         pdfAttachment,
       });
     } catch (err: unknown) {
+      if (controller.signal.aborted || isAbortError(err)) {
+        return;
+      }
       const errMsg = err instanceof Error ? err.message : 'Synthesis failed';
       setStudioOutput({
         title: '⚠️ Generation Error',
         content: `Synthesis generation encountered an error: ${errMsg}. Please verify that your Gemini API key is configured.`,
       });
     } finally {
+      if (studioAbortRef.current === controller) {
+        studioAbortRef.current = null;
+      }
       setIsSynthesizing(false);
+      setActiveSynthesisKind(null);
     }
   };
+
+  const handleStopStudioSynthesis = useCallback(() => {
+    if (studioAbortRef.current) {
+      studioAbortRef.current.abort();
+      studioAbortRef.current = null;
+    }
+    setIsSynthesizing(false);
+    setActiveSynthesisKind(null);
+  }, []);
 
   const handleSaveStudioToSources = () => {
     if (!studioOutput || studioOutput.title.startsWith('⚠️') || savedStudioToSources) return;
@@ -3672,6 +3760,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       message={m}
                       darkMode={darkMode}
                       activePalette={activePalette}
+                      workspaceSources={sources}
+                      onOpenTaggedSource={handleOpenTaggedSource}
                       onViewAttachment={setViewingAttachment}
                       onDeleteMessage={handleDeleteChatMessage}
                       onReplyMessage={handleReplyToMessage}
@@ -4499,14 +4589,41 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
               {isSynthesizing && (
                 <div
-                  className={`p-2 rounded-xl border text-[11px] flex items-center gap-2 font-mono mt-2.5 ${
+                  className={`p-2 rounded-xl border text-[11px] flex items-center justify-between gap-2 font-mono mt-2.5 ${
                     darkMode
                       ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
                       : 'bg-amber-100/90 border-amber-300 text-amber-900'
                   }`}
                 >
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  <span className="truncate">Synthesizing document...</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span className="truncate">
+                      Synthesizing{' '}
+                      {activeSynthesisKind === 'module_notes'
+                        ? 'Essential Notes'
+                        : activeSynthesisKind === 'briefing_doc'
+                        ? 'Briefing Doc'
+                        : activeSynthesisKind === 'study_guide'
+                        ? 'Study Guide'
+                        : activeSynthesisKind === 'topics_covered'
+                        ? 'Topics Covered'
+                        : 'document'}
+                      ...
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleStopStudioSynthesis}
+                    className={`px-2.5 py-1 rounded-lg border text-[10.5px] font-sans font-bold flex items-center gap-1 shrink-0 transition cursor-pointer ${
+                      darkMode
+                        ? 'bg-rose-500/20 hover:bg-rose-500/35 border-rose-400/45 text-rose-200'
+                        : 'bg-rose-600 hover:bg-rose-700 border-rose-700 text-white'
+                    }`}
+                    title="Stop Studio Generator"
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                    <span>Stop</span>
+                  </button>
                 </div>
               )}
             </div>
@@ -4942,7 +5059,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   darkMode ? 'text-slate-200' : 'text-slate-800'
                 }`}
               >
-                <MarkdownRenderer content={studioOutput.content} darkMode={darkMode} />
+                <MarkdownRenderer
+                  content={linkifyTaggedSourcesInMarkdown(studioOutput.content, sources)}
+                  darkMode={darkMode}
+                  onSourceTagClick={handleOpenTaggedSource}
+                />
               </div>
               <div
                 className={`pt-3 border-t flex flex-wrap items-center justify-end gap-2 shrink-0 ${
@@ -5130,7 +5251,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         }))}
         selectedModelId={selectedModel}
         initialSession={faqModalState.initialSession}
-        onGenerateFaq={async (faqConfig: SourceFaqConfig) => {
+        onGenerateFaq={async (faqConfig: SourceFaqConfig, faqSignal?: AbortSignal) => {
           if (selectedSources.length > 0) {
             onTouchSources?.(selectedSources.map((s) => s.id));
           }
@@ -5143,6 +5264,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             title: workspaceName?.trim() || effectiveGroundingSources[0]?.title || 'Source FAQ',
             config: faqConfig,
             model: selectedModel,
+            signal: faqSignal,
           });
           const { serializeFaqSessionToMarkdown } = await import('../types/faq');
           const markdown = serializeFaqSessionToMarkdown(session);
@@ -5660,7 +5782,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           clearRetainedPreviewSource();
           setIsSourceViewerExpanded(false);
         }}
-        zIndexClassName="z-[90]"
+        zIndexClassName="z-[95]"
         darkMode={darkMode}
         accentHex={activePalette.primary}
         compactWindowHeight={Boolean(retainedPreviewSource?.isExpired)}

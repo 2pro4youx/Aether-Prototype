@@ -700,18 +700,38 @@ function isAuthErrorResponse(status: number, message: string): boolean {
  * which would crash `.json()` with `Unexpected token '<', "<!doctype "...`.
  * This detects HTML/404 responses immediately without throwing and latches `static-host`.
  */
+export function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const anyErr = err as { name?: string; message?: string };
+  return (
+    anyErr.name === 'AbortError' ||
+    (typeof anyErr.message === 'string' && anyErr.message.toLowerCase().includes('aborted'))
+  );
+}
+
 async function postBackendJson<T = any>(
   url: string,
   body: Record<string, unknown>,
   apiKey?: string,
-  timeoutMs = 15000
-): Promise<{ status: 'ok'; data: T } | { status: 'http-error'; code: number; error: string } | { status: 'unavailable' }> {
+  timeoutMs = 15000,
+  externalSignal?: AbortSignal
+): Promise<
+  | { status: 'ok'; data: T }
+  | { status: 'http-error'; code: number; error: string }
+  | { status: 'unavailable' }
+  | { status: 'aborted' }
+> {
+  if (externalSignal?.aborted) {
+    return { status: 'aborted' };
+  }
   if (backendApiStatus === 'static-host') {
     return { status: 'unavailable' };
   }
 
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -771,12 +791,16 @@ async function postBackendJson<T = any>(
       error: data?.error || `HTTP ${res.status}: ${res.statusText}`,
     };
   } catch (err: any) {
+    if (externalSignal?.aborted) {
+      return { status: 'aborted' };
+    }
     if (err?.name === 'AbortError') {
       return { status: 'http-error', code: 408, error: 'Request timed out. Please try again.' };
     }
     return { status: 'unavailable' };
   } finally {
     window.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -792,6 +816,7 @@ async function callDirectGoogleRest(options: {
   systemInstruction?: string;
   generationConfig?: Record<string, any>;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<{ text: string; modelUsed: string; groundingSources: GroundingWebSource[]; webSearchUsed: boolean }> {
   const {
     apiKey,
@@ -802,7 +827,11 @@ async function callDirectGoogleRest(options: {
     systemInstruction,
     generationConfig,
     timeoutMs = 90000,
+    signal: externalSignal,
   } = options;
+  if (externalSignal?.aborted) {
+    throw new DOMException('Generation stopped by user', 'AbortError');
+  }
   const cachedMode = getCachedKeyEndpoint(apiKey);
   const mappedModel = mapClientRestModel(model);
   const isDedicatedPro =
@@ -884,8 +913,13 @@ async function callDirectGoogleRest(options: {
       };
 
       const sendRequest = async (payload: Record<string, any>) => {
+        if (externalSignal?.aborted) {
+          throw new DOMException('Generation stopped by user', 'AbortError');
+        }
         const attemptController = new AbortController();
         const attemptTimer = window.setTimeout(() => attemptController.abort(), perAttemptMs);
+        const onExternalAbort = () => attemptController.abort();
+        externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
         try {
           return await fetch(endpoint, {
             method: 'POST',
@@ -898,6 +932,7 @@ async function callDirectGoogleRest(options: {
           });
         } finally {
           window.clearTimeout(attemptTimer);
+          externalSignal?.removeEventListener('abort', onExternalAbort);
         }
       };
 
@@ -975,6 +1010,9 @@ async function callDirectGoogleRest(options: {
           throw lastError;
         }
       } catch (err: any) {
+        if (externalSignal?.aborted) {
+          throw new DOMException('Generation stopped by user', 'AbortError');
+        }
         if (err?.name === 'AbortError') {
           lastError = new Error('Request timed out. Check your connection and try again.');
           if (idx === 0) primaryError = lastError;
@@ -2047,8 +2085,12 @@ export async function synthesizeStudyDocument(options: {
   sources: Array<{ title: string; content: string }>;
   title?: string;
   model?: string;
+  signal?: AbortSignal;
 }): Promise<{ title: string; content: string; modelUsed?: string }> {
-  const { type, sources, title = 'Research Synthesis', model } = options;
+  const { type, sources, title = 'Research Synthesis', model, signal } = options;
+  if (signal?.aborted) {
+    throw new DOMException('Generation stopped by user', 'AbortError');
+  }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error('Offline: Studio AI synthesis requires an internet connection.');
   }
@@ -2066,9 +2108,13 @@ export async function synthesizeStudyDocument(options: {
     '/api/gemini/synthesize',
     { type, sources, title, model: effectiveModelForBackend },
     apiKey,
-    isHeavySynthesis ? 240000 : 110000
+    isHeavySynthesis ? 240000 : 110000,
+    signal
   );
 
+  if (backendRes.status === 'aborted') {
+    throw new DOMException('Generation stopped by user', 'AbortError');
+  }
   if (backendRes.status === 'ok') {
     return backendRes.data;
   }
@@ -2117,6 +2163,7 @@ export async function synthesizeStudyDocument(options: {
     enableThinking: isHeavySynthesis,
     generationConfig: isHeavySynthesis ? { thinkingConfig: { thinkingLevel: 'MEDIUM' } } : undefined,
     timeoutMs: isHeavySynthesis ? 240000 : 110000,
+    signal,
     contents: [{ role: 'user', parts: [{ text: `${synthesisPrompt}\n\n${combinedSources}` }] }],
     systemInstruction: 'You are an elite academic synthesizer. Produce beautifully formatted, deduplicated, deeply insightful markdown documents.',
   });
@@ -2128,6 +2175,98 @@ export async function synthesizeStudyDocument(options: {
   };
 }
 
+function parseClientFaqQuestionsRaw(rawText: string): Array<Record<string, any>> {
+  const stripped = String(rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!stripped) return [];
+
+  const extractArray = (parsedObj: any): Array<Record<string, any>> => {
+    if (Array.isArray(parsedObj)) return parsedObj.filter((x) => x && typeof x === 'object');
+    if (parsedObj && typeof parsedObj === 'object') {
+      const candidates = [parsedObj.questions, parsedObj.items, parsedObj.faq, parsedObj.qna];
+      for (const c of candidates) {
+        if (Array.isArray(c) && c.length > 0) {
+          return c.filter((x) => x && typeof x === 'object');
+        }
+      }
+      if (typeof parsedObj.prompt === 'string' || typeof parsedObj.question === 'string' || typeof parsedObj.answer === 'string') {
+        return [parsedObj];
+      }
+    }
+    return [];
+  };
+
+  try {
+    const direct = JSON.parse(stripped);
+    const arr = extractArray(direct);
+    if (arr.length > 0) return arr;
+  } catch {
+    // Fallback below
+  }
+
+  const match = stripped.match(/\{[\s\S]*\}/);
+  if (match) {
+    try {
+      const parsedObj = JSON.parse(match[0]);
+      const arr = extractArray(parsedObj);
+      if (arr.length > 0) return arr;
+    } catch {
+      // Proceed to balanced object scanner
+    }
+  }
+
+  const qKeyMatch = stripped.match(/"(?:questions|items|faq|qna)"\s*:\s*\[/i);
+  const arrayStart = qKeyMatch && qKeyMatch.index !== undefined
+    ? qKeyMatch.index + qKeyMatch[0].length - 1
+    : stripped.indexOf('[');
+  if (arrayStart < 0) return [];
+
+  const salvaged: Array<Record<string, any>> = [];
+  let inString = false;
+  let escapeNext = false;
+  let depth = 0;
+  let itemStart = -1;
+
+  for (let i = arrayStart + 1; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (escapeNext) {
+      escapeNext = false;
+      continue;
+    }
+    if (ch === '\\' && inString) {
+      escapeNext = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+
+    if (ch === '{') {
+      if (depth === 0) itemStart = i;
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0 && itemStart >= 0) {
+        try {
+          const obj = JSON.parse(stripped.slice(itemStart, i + 1));
+          if (obj && typeof obj === 'object') salvaged.push(obj);
+        } catch {
+          // Skip malformed object
+        }
+        itemStart = -1;
+      }
+    } else if (ch === ']' && depth === 0) {
+      break;
+    }
+  }
+  return salvaged;
+}
+
 /**
  * Interactive Source FAQ Lab Generator (MCQ, MSQ, T/F, A&R, QnA, Case Study, Coding + 12 Hidden Tests).
  */
@@ -2136,8 +2275,12 @@ export async function generateInteractiveSourceFaq(options: {
   title?: string;
   config: SourceFaqConfig;
   model?: string;
+  signal?: AbortSignal;
 }): Promise<SourceFaqSession> {
-  const { sources, title = 'Source FAQ Assessment', config, model } = options;
+  const { sources, title = 'Source FAQ Assessment', config, model, signal } = options;
+  if (signal?.aborted) {
+    throw new DOMException('Generation stopped by user', 'AbortError');
+  }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error('Offline: Generating a Source FAQ requires an internet connection.');
   }
@@ -2155,10 +2298,14 @@ export async function generateInteractiveSourceFaq(options: {
       model,
     },
     apiKey,
-    160000
+    160000,
+    signal
   );
 
-  if (backendRes.status === 'ok' && backendRes.data?.session) {
+  if (backendRes.status === 'aborted') {
+    throw new DOMException('Generation stopped by user', 'AbortError');
+  }
+  if (backendRes.status === 'ok' && backendRes.data?.session?.questions?.length) {
     return backendRes.data.session;
   }
   if (backendRes.status === 'http-error') {
@@ -2180,7 +2327,15 @@ export async function generateInteractiveSourceFaq(options: {
     `Generate an interactive Source FAQ JSON object {"questions": [...]} of EXACTLY ${count} distinct, non-repetitive questions grounded strictly in the provided sources.\n` +
     `Question types to include across the set: ${selectedTypes.join(', ')}.\n` +
     `Difficulty mix: ${config.difficultyMix} (always include both hard/vast synthesis AND easy core foundations; zero duplicates or out-of-context items).\n` +
-    `For 'coding' items include: codingTitle, codingLanguage (${config.codingLanguage}), prompt, inputFormat, outputFormat, operations[], constraints[], starterCode, sampleTestCases (2-3), hiddenTestCases (exact 12), and optimalSolution{language,code,timeComplexity,spaceComplexity,explanation}.\n\n` +
+    `FIELD RULES PER TYPE:\n` +
+    `- Every question MUST include: "type" (one of ${selectedTypes.join(', ')}), "difficulty" ("easy"|"medium"|"hard"), "topic", and "prompt".\n` +
+    `- "qna": clear question in "prompt", structured 2-4 paragraph Markdown/KaTeX "answer", and 3-5 "keyPoints" strings.\n` +
+    `- "mcq": 4 "options", 0-based "correctIndex", and "explanation".\n` +
+    `- "msq": 4-5 "options", "correctIndices" array, and "explanation".\n` +
+    `- "tf": statement in "prompt", boolean "correctBoolean", and "explanation".\n` +
+    `- "ar": "assertion", "reason", exact 4 A&R "options", "correctIndex", and "explanation".\n` +
+    `- "case_study": "casePassage", "prompt", and "subQuestions" ([{id, prompt, answer}]).\n` +
+    `- "coding": codingTitle, codingLanguage (${config.codingLanguage}), prompt, inputFormat, outputFormat, operations[], constraints[], starterCode, sampleTestCases (2-3), hiddenTestCases (exact 12), and optimalSolution{language,code,timeComplexity,spaceComplexity,explanation}.\n\n` +
     `SOURCES:\n${combinedSources}`;
 
   const restResult = await callDirectGoogleRest({
@@ -2189,33 +2344,54 @@ export async function generateInteractiveSourceFaq(options: {
     enableThinking: true,
     generationConfig: {
       responseMimeType: 'application/json',
+      maxOutputTokens: 24576,
       thinkingConfig: { thinkingLevel: 'MEDIUM' },
     },
     timeoutMs: 150000,
+    signal,
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     systemInstruction:
-      'You are an academic assessment architect. Return strictly valid JSON with key "questions" matching the Source FAQ schema.',
+      'You are an academic assessment architect. Return strictly valid JSON object {"questions": [...]} matching the Source FAQ schema.',
   });
 
-  let parsed: { questions?: FaqQuestionItem[] } = { questions: [] };
-  try {
-    parsed = JSON.parse(restResult.text.trim());
-  } catch {
-    const match = restResult.text.match(/\{[\s\S]*\}/);
-    if (match) parsed = JSON.parse(match[0]);
-  }
+  const allowedSet = new Set<FaqQuestionType>(['mcq', 'msq', 'tf', 'ar', 'qna', 'case_study', 'coding']);
+  const normalizeType = (raw: unknown, fallback: FaqQuestionType): FaqQuestionType => {
+    const cleaned = String(raw || '').trim().toLowerCase();
+    if (allowedSet.has(cleaned as FaqQuestionType)) return cleaned as FaqQuestionType;
+    if (cleaned === 'q&a' || cleaned === 'qa' || cleaned === 'short_answer' || cleaned === 'long_answer' || cleaned === 'subjective') return 'qna';
+    if (cleaned === 'true_false' || cleaned === 't/f') return 'tf';
+    if (cleaned === 'assertion_reason' || cleaned === 'a&r') return 'ar';
+    if (cleaned === 'case-study' || cleaned === 'case study') return 'case_study';
+    return fallback;
+  };
 
-  const normalizedQuestions = (Array.isArray(parsed.questions) ? parsed.questions : [])
-    .slice(0, count)
-    .map((q, idx) => ({
-      ...q,
-      id: q?.id || `faq-q-${idx + 1}`,
-      difficulty: q?.difficulty === 'easy' || q?.difficulty === 'hard' ? q.difficulty : 'medium',
-      hiddenTestCases:
-        q?.type === 'coding' && Array.isArray(q.hiddenTestCases)
-          ? q.hiddenTestCases.slice(0, 12)
-          : q?.hiddenTestCases,
-    }));
+  const rawItems = parseClientFaqQuestionsRaw(restResult.text).slice(0, count);
+  const normalizedQuestions = rawItems
+    .map((q, idx) => {
+      const qType = normalizeType(q?.type, selectedTypes[idx % selectedTypes.length]);
+      const promptStr = String(q?.prompt || q?.question || q?.query || q?.statement || '').trim();
+      const answerStr = String(q?.answer || q?.response || q?.explanation || '').trim();
+      if (!promptStr && !answerStr && !q?.assertion) return null;
+      return {
+        ...q,
+        type: qType,
+        id: String(q?.id || `faq-q-${idx + 1}`),
+        topic: String(q?.topic || `Topic ${idx + 1}`),
+        prompt: promptStr || String(q?.assertion || `Question ${idx + 1}`),
+        answer: qType === 'qna' ? (answerStr || 'Review grounded explanation from sources.') : q?.answer,
+        keyPoints: qType === 'qna' ? (Array.isArray(q?.keyPoints) ? q.keyPoints.map(String) : []) : q?.keyPoints,
+        difficulty: q?.difficulty === 'easy' || q?.difficulty === 'hard' ? q.difficulty : 'medium',
+        hiddenTestCases:
+          qType === 'coding' && Array.isArray(q?.hiddenTestCases)
+            ? q.hiddenTestCases.slice(0, 12)
+            : q?.hiddenTestCases,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
+  if (normalizedQuestions.length === 0) {
+    throw new Error('No valid questions were returned by the model. Please try again.');
+  }
 
   return {
     id: `faq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
