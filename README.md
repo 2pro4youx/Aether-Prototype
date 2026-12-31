@@ -28,7 +28,7 @@
 * **Content Weightage Selector for Essential Notes & Briefing Docs:** Choose depth before synthesis — **Basic** (Default, `~15 pages ±5 SD`), **Concept** (Expanded mechanisms & derivations, `~30 pages ±5 SD`), or **Understanding** (Maximum-depth instructional prose with paragraphs, step-by-step walkthroughs & worked examples, `~55 pages ±5 SD`) powered by multi-part continuation synthesis and PDF scope tracking.
 * **Studio Generator Stop Button, QnA Fix & Ask Eclipse:** Added one-click **Stop** cancellation buttons inside Studio Generators and the Source FAQ builder, fixed empty/truncated **QnA** question generation with schema + array recovery, hid raw source citations under FAQ questions, and added **Ask Eclipse** per question to open Eclipse directly on that prompt.
 * **Clickable Tagged Source Links Across All 3 AI Agents:** Source citations in **Eclipse**, **Gemini Workspace**, and **Aether Studio** automatically linkify and redirect straight to opening the referenced source viewer modal.
-* **Standalone Privacy Policy, Terms & Official Logo Assets:** Added separate standalone HTML routes (`/privacy.html` & `/terms.html`), Markdown policy docs (`PRIVACY_POLICY.md` & `TERMS_AND_CONDITIONS.md`), and downloadable `.SVG` (`/aether-logo.svg`) & `512px` `.PNG` (`/pwa-512x512.png`) Eclipse logo files.
+* **Standalone Privacy Policy & Terms Pages:** Added separate standalone HTML routes (`/privacy.html` & `/terms.html`) alongside Markdown policy docs (`PRIVACY_POLICY.md` & `TERMS_AND_CONDITIONS.md`) and an in-app Legal Policies modal in Settings & Onboarding.
 * **Zero-Lag Eclipse Transitions, Boot Stability & Stationary Studio Glow:** Resolved frame-drop stutter during Eclipse Agent opening, closing, view-mode resizing, minimize/hide animations, and Studio/Aether-Note workspace switching while fixing local startup stalls and preserving continuous cursor glow in Workspaces Studio.
 
 ### 🧭 Quick Navigation
@@ -43,7 +43,6 @@
 | 🚫 **Terms of Use** | [Terms of Use](#-terms-of-use) | Permitted educational study vs. prohibited redistribution |
 | 🛡️ **Privacy Policy** | [Privacy Policy](./PRIVACY_POLICY.md) | Local-first storage, optional Cloud Sync & BYOK Gemini keys |
 | ⚖️ **Terms & Conditions** | [Terms & Conditions](./TERMS_AND_CONDITIONS.md) | Legal terms, acceptable use & warranty notice |
-| 🎨 **Brand Logo Assets** | [SVG Logo](./public/aether-logo.svg) · [512px PNG](./public/pwa-512x512.png) | Downloadable official Aether Eclipse emblem |
 | 📜 **License & Legal Notice** | [License & Legal Notice](#-license--legal-notice) | Proprietary copyright notice |
 | 🗂️ **Previous Updates** | [Previous Updates & Release Archive](#-previous-updates--release-archive) | Synced historical changelog (`v2.76` → Pre-Beta) |
 
@@ -54,6 +53,8 @@
 **Aether** is an interactive, AI-assisted academic workspace crafted to unify multi-source research synthesis, structured block-based note-taking, study analytics, and deep reasoning inside a responsive liquid-glass interface.
 
 > ⚠️ **Important Notice:** This repository is published strictly for **educational inspection and local personal execution**. Please read the [Terms of Use](#-terms-of-use) and [License & Legal Notice](#-license--legal-notice) carefully before cloning or running this project.
+
+> 🔐 **Authentication Notice:** **Login with Google is not allowed right now.** Please use **Email / Password** sign-in or **Guest (Local-First) Mode** when accessing Aether.
 
 ---
 
@@ -73,7 +74,7 @@
 
 * 🖥️ **Frontend:** React 19, TypeScript, Tailwind CSS v4, `vite-plugin-pwa` (Workbox), Lucide Icons, KaTeX, Marked, Lenis, Motion
 * ⚡ **Backend / Proxy:** Express (`server.ts`) + Vite middleware & `@google/genai` SDK
-* 🗄️ **Storage & Cloud Sync:** IndexedDB + `localStorage` offline store, plus optional Firebase Authentication (Google Sign-In) & Cloud Firestore
+* 🗄️ **Storage & Cloud Sync:** IndexedDB + `localStorage` offline store, plus optional Firebase Email/Password Authentication & Cloud Firestore *(Login with Google is not allowed right now)*
 
 ---
 
@@ -120,7 +121,7 @@ This software and its accompanying source files are made viewable strictly for *
 
 ⚖️ **Legal Warning:** Unauthorized editing, re-uploading, redistribution, or hosting of this project without the author's explicit permission constitutes copyright infringement / unauthorized use and **may subject the infringing party to legal action and liability**. Such actions are strictly prohibited and strongly unadvised.
 
-📄 **Policies & Official Brand Files:** [Privacy Policy](./PRIVACY_POLICY.md) (`/privacy.html`) · [Terms & Conditions](./TERMS_AND_CONDITIONS.md) (`/terms.html`) · Download Logo: [Aether Logo (.SVG)](./public/aether-logo.svg) · [Aether Logo 512px (.PNG)](./public/pwa-512x512.png)
+📄 **Policies:** [Privacy Policy](./PRIVACY_POLICY.md) (`/privacy.html`) · [Terms & Conditions](./TERMS_AND_CONDITIONS.md) (`/terms.html`)
 
 ---
 

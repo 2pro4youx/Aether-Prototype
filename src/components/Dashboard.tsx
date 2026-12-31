@@ -391,7 +391,7 @@ const StudyMatrixHeatmap: React.FC<StudyMatrixHeatmapProps> = React.memo(
         ref={heatmapScrollRef}
         className="overflow-x-auto overscroll-x-contain no-scrollbar pb-0.5 md:pb-1 pt-0.5 flex-1 min-h-0 flex flex-col justify-center"
       >
-        <div className="min-w-[640px] md:min-w-[760px]">
+        <div className="min-w-[640px] md:min-w-[760px] dashboard-heatmap-grid">
           {/* GitHub-style Month Labels Row aligned to exact week columns */}
           <div
             className={`grid gap-0.5 md:gap-1 mb-1 md:mb-1.5 select-none ${
@@ -455,9 +455,13 @@ const StudyMatrixHeatmap: React.FC<StudyMatrixHeatmapProps> = React.memo(
               return (
                 <div
                   key={day.date}
-                  onMouseEnter={() => setHoveredDay(day)}
-                  onMouseLeave={() => setHoveredDay(null)}
-                  className="w-2.5 h-2.5 md:w-3.5 md:h-3.5 rounded-[2px] md:rounded-[3px] border transition-transform duration-150 hover:scale-125 cursor-pointer"
+                  onMouseEnter={() => {
+                    if (!document.documentElement.hasAttribute('data-aether-scrolling')) {
+                      setHoveredDay(day);
+                    }
+                  }}
+                  onMouseLeave={() => setHoveredDay((prev) => (prev === null ? prev : null))}
+                  className="dashboard-heatmap-cell w-2.5 h-2.5 md:w-3.5 md:h-3.5 rounded-[2px] md:rounded-[3px] border transition-transform duration-150 hover:scale-125 cursor-pointer"
                   style={cellStyle}
                   title={`${day.date}: ${day.hours} study hours`}
                 />
@@ -4339,7 +4343,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                 borderColor: `${activePalette.primary}45`,
               }
         }
-        className={`relative w-full rounded-2xl border-2 border-dashed p-3 md:p-6 transition-[transform,box-shadow,border-color,background-color] duration-200 flex flex-row items-center justify-between gap-2.5 md:gap-4 text-left cursor-pointer group backdrop-blur-md hover:scale-[1.004] active:scale-[0.996] ${
+        className={`relative transform-gpu w-full rounded-2xl border-2 border-dashed p-3 md:p-6 transition-[transform,box-shadow,border-color,background-color] duration-200 flex flex-row items-center justify-between gap-2.5 md:gap-4 text-left cursor-pointer group backdrop-blur-md hover:scale-[1.004] active:scale-[0.996] ${
           isMetaverseEdit ? 'z-[220]' : ''
         } ${
           darkMode

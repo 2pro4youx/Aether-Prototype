@@ -566,6 +566,14 @@ export function usePointerSpotlightEngine({
         buttons: e.buttons,
       };
 
+      if (isGlobalScrollingRef.current) {
+        if (pointerRafRef.current) {
+          cancelAnimationFrame(pointerRafRef.current);
+          pointerRafRef.current = null;
+        }
+        return;
+      }
+
       if (!pointerRafRef.current) {
         pointerRafRef.current = requestAnimationFrame(() => {
           pointerRafRef.current = null;
@@ -974,6 +982,10 @@ export function usePointerSpotlightEngine({
       if (!isGlobalScrollingRef.current) return;
       isGlobalScrollingRef.current = false;
       rectEpoch += 1;
+      if (subcardScrollRafRef.current !== null) {
+        cancelAnimationFrame(subcardScrollRafRef.current);
+        subcardScrollRafRef.current = null;
+      }
       if (scrollGlowRafRef.current !== null) {
         cancelAnimationFrame(scrollGlowRafRef.current);
       }
@@ -1000,6 +1012,7 @@ export function usePointerSpotlightEngine({
         if (
           activeTabRef.current === 'lander' ||
           isLowEndActive() ||
+          isGlobalScrollingRef.current ||
           document.documentElement.hasAttribute('data-cards-dragging') ||
           windowBlurPhaseRef.current !== 'idle'
         ) {
@@ -1029,13 +1042,14 @@ export function usePointerSpotlightEngine({
         clearTimeout(scrollRestoreTimerRef.current);
         scrollRestoreTimerRef.current = null;
       }
-      document.documentElement.removeAttribute('data-aether-scroll-restoring');
-      rectEpoch += 1;
       if (!isGlobalScrollingRef.current) {
         isGlobalScrollingRef.current = true;
+        rectEpoch += 1;
+        if (document.documentElement.hasAttribute('data-aether-scroll-restoring')) {
+          document.documentElement.removeAttribute('data-aether-scroll-restoring');
+        }
         document.documentElement.setAttribute('data-aether-scrolling', 'true');
       }
-      scheduleScrollPointerTrack();
       if (scrollFadeTimerRef.current !== null) {
         clearTimeout(scrollFadeTimerRef.current);
       }

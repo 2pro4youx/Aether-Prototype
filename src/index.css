@@ -545,7 +545,7 @@ html[data-window-transitioning="true"] .gemini-stage-glow-orb[data-orb-active="t
   opacity: var(--tile-border-glow-opacity, 0.85);
 }
 
-.liquid-glass-tile:hover {
+html:not([data-aether-scrolling="true"]) .liquid-glass-tile:hover {
   z-index: 2;
 }
 
@@ -596,6 +596,34 @@ html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]
 html[data-aether-scroll-restoring="true"]:not([data-window-transitioning="true"]):not([data-low-end-mode="true"]) .glow-button::after,
 .eclipse-chat-window[data-eclipse-scroll-restoring="true"] .eclipse-spotlight-orb {
   transition: opacity 0.56s cubic-bezier(0.45, 0, 0.55, 1) !important;
+}
+
+/* Keep Dashboard card transitions, handles, and heatmap cells quiet during global scroll so gliding cards under cursor don't trigger hover repaints */
+html[data-aether-scrolling="true"]:not([data-cards-dragging="true"]) [data-dashboard-root="true"] [data-dashboard-card="true"],
+html[data-aether-scrolling="true"]:not([data-cards-dragging="true"]) [data-dashboard-root="true"] [data-dashboard-card="true"] * {
+  transition-duration: 0s !important;
+}
+
+html[data-aether-scrolling="true"]:not([data-cards-dragging="true"]) [data-dashboard-root="true"] .dashboard-heatmap-cell:hover {
+  transform: none !important;
+}
+
+/* Compositor isolation & layout/style containment for Dashboard cards */
+[data-dashboard-root="true"] [data-dashboard-card="true"] {
+  contain: layout style;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+
+@media (min-width: 768px) {
+  [data-dashboard-root="true"] .dashboard-grid-layout > [data-dashboard-card="true"] {
+    will-change: transform;
+  }
+}
+
+[data-dashboard-root="true"] [data-dashboard-scroll="true"],
+[data-dashboard-root="true"] .dashboard-heatmap-grid {
+  contain: layout style;
 }
 
 /* Rounded-full & Nav Capsule Edge Smoothing + Deep Frosted Glass Header Pill */
@@ -898,15 +926,15 @@ body.glow-tuning-active .liquid-glass-tile::after {
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease, border-color 0.25s ease, background 0.35s ease;
 }
 
-.liquid-glass-tile:hover:not(.no-lift):not(.card-pressed):not(:active) {
+html:not([data-aether-scrolling="true"]) .liquid-glass-tile:hover:not(.no-lift):not(.card-pressed):not(:active) {
   --tilt-y-offset: 0px;
   --tilt-z: 0px;
   transform-style: flat;
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease, border-color 0.25s ease, background 0.3s ease;
 }
 
-.liquid-glass:hover,
-.liquid-glass-tile:hover {
+html:not([data-aether-scrolling="true"]) .liquid-glass:hover,
+html:not([data-aether-scrolling="true"]) .liquid-glass-tile:hover {
   border-color: color-mix(in srgb, var(--palette-primary) 35%, rgba(255, 255, 255, 0.45));
   box-shadow: 
     inset 0 1.5px 2px 0 rgba(255, 255, 255, 0.8),
@@ -915,8 +943,8 @@ body.glow-tuning-active .liquid-glass-tile::after {
     0 2px 8px -1px rgba(0, 0, 0, 0.03);
 }
 
-.dark .liquid-glass:hover,
-.dark .liquid-glass-tile:hover {
+html:not([data-aether-scrolling="true"]).dark .liquid-glass:hover,
+html:not([data-aether-scrolling="true"]).dark .liquid-glass-tile:hover {
   border-color: color-mix(in srgb, var(--palette-primary) 30%, rgba(255, 255, 255, 0.15));
   box-shadow: 
     inset 0 1.5px 2px 0 rgba(255, 255, 255, 0.35),
