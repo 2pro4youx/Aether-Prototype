@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v277-new-year-eclipse-perf-glow',
+    category: 'appearance',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 31, 2026 · v2.77',
+    tag: 'v2.77 Update',
+    title: '15-Second Eclipse New Year Celebration, Smooth Eclipse Transitions & Stationary Studio Glow',
+    summary:
+      'Update (v2.77): launches an Eclipse-themed 15-second New Year celebration starting live at 12:00 AM on January 1 and playing on startup throughout Jan 1, eliminates lag across Eclipse open/view-mode/minimize/workspace animations while restoring its textured glass look, fixes local loading stalls, and keeps Workspaces Studio cursor glow tracking continuously even when the pointer sits still.',
+    bullets: [
+      '15-Second Eclipse New Year Celebration (Jan 1 & Midnight Rollover) — Plays a 4-act 15-second sequence (orbital syzygy approach -> midnight totality & diamond-ring flare -> Golden New Year Moon bloom & 60fps canvas fireworks -> serene dawn dissolve) automatically on startup throughout January 1 and live at 12:00 AM on Jan 1, complete with GPU Low-End tuning and a quick Skip option.',
+      'Lag-Free Eclipse Transitions, Fixed Anchoring & Texture Restore — Eliminated frame drops across Eclipse opening, view-mode resizing, closing, minimizing/tucking, and Studio/Aether-Note workspace entry/exit while keeping its desktop anchor steady and textured backdrop crisp.',
+      'Local Dev Loading Fix — Hardened local startup hydration so local development sessions clear the pre-paint boot screen cleanly without stalling.',
+      'Workspaces Studio Stationary Pointer Glow Tracking — Dispatched continuous frame-synced spotlight updates across Workspaces Studio slide transitions so border and card glow never pause when holding the cursor stationary.',
+    ],
+  },
+  {
     id: 'rel-v276-source-faq-lab-vscode-terminal-rework',
     category: 'ai',
     releaseGroup: 'dec25-late',
@@ -720,7 +736,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 30 · v2.76 · Major Update
+                        Dec 31 · v2.77 · Update
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

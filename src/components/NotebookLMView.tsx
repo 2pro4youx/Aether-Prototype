@@ -2427,7 +2427,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       return buildTextPdfAttachment(cleanedTitle, item.content, 0, {
         subtitle: subtitleByType[kind],
         metadataLines: [
-          { label: 'Edition', value: 'Aether Reference Manual (v2.76)' },
+          { label: 'Edition', value: 'Aether Reference Manual (v2.77)' },
           { label: 'Format', value: subtitleByType[kind] },
           { label: 'Scope', value: `${wordCount.toLocaleString()} Words · Comprehensive Reference Edition` },
           {

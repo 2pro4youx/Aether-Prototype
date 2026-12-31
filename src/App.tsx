@@ -152,6 +152,11 @@ import type {
 import { WorkspaceSelectorBar } from './components/WorkspaceSelectorBar';
 import { ReleaseChangelogModal } from './components/ReleaseChangelogModal';
 import { MonthlyRecapModal } from './components/analytics/MonthlyRecapModal';
+import {
+  isJanFirstNewYear,
+  msUntilNextLocalMidnight,
+  NewYearEclipseCelebration,
+} from './components/NewYearEclipseCelebration';
 import { EclipseSuggestionToast } from './components/dashboard/EclipseSuggestionToast';
 import {
   OPEN_ECLIPSE_ASSISTANT_EVENT,
@@ -943,6 +948,14 @@ export default function App() {
   const [isMonthlyRecapOpen, setIsMonthlyRecapOpen] = useState(false);
   const autoOpenedMonthlyRecapMonthRef = useRef<string | null>(null);
   const [recapDayKey, setRecapDayKey] = useState<string>(() => new Date().toDateString());
+  const [newYearCelebrationState, setNewYearCelebrationState] = useState<{
+    open: boolean;
+    year: number;
+  }>(() => ({
+    open: false,
+    year: new Date().getFullYear(),
+  }));
+  const celebratedNewYearRef = useRef<number | null>(null);
   const [isGpuPromptOpen, setIsGpuPromptOpen] = useState(false);
   const isOnline = useOnlineStatus();
   const isOnlineRef = useRef(isOnline);
@@ -3730,7 +3743,8 @@ export default function App() {
       hasAnsweredGpuPrompt() ||
       isAuthModalOpen ||
       isCreateModalOpen ||
-      isReleaseChangelogOpen
+      isReleaseChangelogOpen ||
+      newYearCelebrationState.open
     ) {
       return;
     }
@@ -3740,11 +3754,26 @@ export default function App() {
       }
     }, 520);
     return () => window.clearTimeout(timerId);
-  }, [isAuthModalOpen, isCreateModalOpen, isReleaseChangelogOpen, activeTab, isAuthenticated]);
+  }, [
+    isAuthModalOpen,
+    isCreateModalOpen,
+    isReleaseChangelogOpen,
+    newYearCelebrationState.open,
+    activeTab,
+    isAuthenticated,
+  ]);
 
   // First-launch-only What's New Changelog modal + Notification Center trigger listener
   useEffect(() => {
-    if (!isAuthenticated || activeTab === 'lander' || isGpuPromptOpen || !hasAnsweredGpuPrompt()) return;
+    if (
+      !isAuthenticated ||
+      activeTab === 'lander' ||
+      isGpuPromptOpen ||
+      newYearCelebrationState.open ||
+      !hasAnsweredGpuPrompt()
+    ) {
+      return;
+    }
     let timerId: number | null = null;
     try {
       const seen = localStorage.getItem(RELEASE_CHANGELOG_SEEN_KEY);
@@ -3764,7 +3793,7 @@ export default function App() {
     return () => {
       if (timerId !== null) window.clearTimeout(timerId);
     };
-  }, [isAuthenticated, activeTab, isGpuPromptOpen]);
+  }, [isAuthenticated, activeTab, isGpuPromptOpen, newYearCelebrationState.open]);
 
   useEffect(() => {
     const handleOpenChangelog = () => {
@@ -3811,6 +3840,57 @@ export default function App() {
     [dailyStudySeconds, workspaceSeconds, workspaceInteractions, auditLogs, tasks, workspaces]
   );
 
+  // New Year Eclipse Celebration: plays automatically at launch throughout local Jan 1 and triggers live at 12:00 AM Jan 1
+  useEffect(() => {
+    let launchTimer: number | null = null;
+    let midnightTimer: number | null = null;
+    let cancelled = false;
+
+    const triggerIfJanFirst = (now: Date = new Date()) => {
+      if (!isJanFirstNewYear(now)) return;
+      const targetYear = now.getFullYear();
+      if (celebratedNewYearRef.current === targetYear) return;
+      celebratedNewYearRef.current = targetYear;
+      setNewYearCelebrationState({ open: true, year: targetYear });
+    };
+
+    const initNow = new Date();
+    if (isJanFirstNewYear(initNow)) {
+      const bootLoaderPending = Boolean(document.getElementById('aether-boot-loader'));
+      launchTimer = window.setTimeout(
+        () => {
+          if (!cancelled) triggerIfJanFirst(new Date());
+        },
+        bootLoaderPending ? 620 : 120
+      );
+    }
+
+    const scheduleMidnightRollover = () => {
+      const delay = msUntilNextLocalMidnight(new Date());
+      midnightTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        triggerIfJanFirst(new Date());
+        scheduleMidnightRollover();
+      }, delay);
+    };
+    scheduleMidnightRollover();
+
+    const onResumeCheck = () => {
+      if (document.visibilityState === 'hidden') return;
+      triggerIfJanFirst(new Date());
+    };
+    document.addEventListener('visibilitychange', onResumeCheck);
+    window.addEventListener('focus', onResumeCheck);
+
+    return () => {
+      cancelled = true;
+      if (launchTimer !== null) window.clearTimeout(launchTimer);
+      if (midnightTimer !== null) window.clearTimeout(midnightTimer);
+      document.removeEventListener('visibilitychange', onResumeCheck);
+      window.removeEventListener('focus', onResumeCheck);
+    };
+  }, []);
+
   useEffect(() => {
     if (
       !isAuthenticated ||
@@ -3821,6 +3901,7 @@ export default function App() {
       isCreateModalOpen ||
       isReleaseChangelogOpen ||
       isMonthlyRecapOpen ||
+      newYearCelebrationState.open ||
       !isEligibleForMonthlyRecap
     ) {
       return;
@@ -3855,6 +3936,7 @@ export default function App() {
     isCreateModalOpen,
     isReleaseChangelogOpen,
     isMonthlyRecapOpen,
+    newYearCelebrationState.open,
     isEligibleForMonthlyRecap,
     recapDayKey,
   ]);
@@ -14081,6 +14163,18 @@ export default function App() {
         onJumpToWorkspaceTarget={handleJumpToWorkspaceTarget}
       />
 
+      {/* Eclipse-Themed New Year Celebration Overlay (plays 15s at launch on Jan 1 & live at 12:00 AM Jan 1) */}
+      <NewYearEclipseCelebration
+        isOpen={newYearCelebrationState.open}
+        year={newYearCelebrationState.year}
+        activePalette={activePalette}
+        onComplete={() =>
+          setNewYearCelebrationState((prev) =>
+            prev.open ? { ...prev, open: false } : prev
+          )
+        }
+      />
+
       {/* Hold Escape in active workspace to fill timer ring & exit workspace cleanly */}
       <WorkspaceHoldEscExitHud
         enabled={
@@ -14091,7 +14185,8 @@ export default function App() {
           !isCreateModalOpen &&
           !isAuthModalOpen &&
           !isMetaverseEdit &&
-          !commandPaletteState.open
+          !commandPaletteState.open &&
+          !newYearCelebrationState.open
         }
         darkMode={darkMode}
         activePalette={activePalette}
@@ -14113,7 +14208,8 @@ export default function App() {
           isMetaverseEdit ||
           commandPaletteState.open ||
           isMonthlyRecapOpen ||
-          isReleaseChangelogOpen
+          isReleaseChangelogOpen ||
+          newYearCelebrationState.open
         }
         darkMode={darkMode}
         activePalette={activePalette}

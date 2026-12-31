@@ -114,6 +114,20 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec31-v277-new-year-eclipse-perf-glow',
+    tag: 'v2.77 Update',
+    title: '15s Eclipse New Year Celebration, Smooth Agent Transitions & Stationary Studio Glow',
+    summary:
+      'Update (v2.77): rings in January 1 with an Eclipse-themed 15-second startup and midnight-rollover celebration (syzygy totality, diamond-ring flare, Golden New Year Moon & 60fps fireworks), eliminates Eclipse open/view-mode/minimize/workspace lag while restoring textured surfaces, fixes local boot hangs, and keeps Workspaces Studio pointer glow tracking smoothly even when your cursor stays still.',
+    changes: [
+      '15-Second Eclipse New Year Celebration: Automatically plays at app launch throughout January 1 and erupts live right at 12:00 AM on Jan 1 with lunar-solar syzygy alignment, diamond-ring totality, Golden Moon crown, and DPR-aware 60fps fireworks (with Skip & Low-End Mode tuning)',
+      'Lag-Free Eclipse Agent & Restored Texture: Fixed Eclipse anchoring displacement and heavy compositor stutter across open, close, view-mode resize, hide/minimize, and workspace switching while restoring its subtle textured surface',
+      'Local Boot Stability: Resolved local development startup stalls that could linger on the loading screen before hydration',
+      'Stationary Cursor Glow in Workspaces Studio: Synced continuous frame spotlight tracking during Workspaces Studio slide-in/out animations so hover glow glides seamlessly even with a stationary pointer',
+    ],
+    dateLabel: 'Dec 31, 2026',
+  },
+  {
     id: 'chg-dec30-v276-source-faq-lab-vscode-terminal',
     tag: 'v2.76 Major Update',
     title: 'Interactive Source FAQ Lab, 12-Test Coding IDE & VS Code PTY Terminal',
