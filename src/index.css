@@ -3132,7 +3132,8 @@ html:not(.lenis) {
 /* Keep page/section/notebook Reorder.Group items locked cleanly to Framer Motion transforms without CSS transform/glow fights */
 [data-onenote-reorder-group="true"][data-reordering="true"] .liquid-glass-tile,
 [data-onenote-reorder-group="true"][data-reordering="true"] .onenote-page-tile,
-[data-onenote-reorder-group="true"][data-reordering="true"] .onenote-section-tile {
+[data-onenote-reorder-group="true"][data-reordering="true"] .onenote-section-tile,
+[data-onenote-reorder-group="true"][data-reordering="true"] [data-ide-tree-row="true"] {
   transition: none !important;
 }
 

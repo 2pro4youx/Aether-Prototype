@@ -196,7 +196,7 @@ export function usePointerSpotlightEngine({
             el.tagName === 'INPUT' ||
             el.tagName === 'TEXTAREA' ||
             el.closest(
-              '.onenote-editor-canvas, .gemini-chat-canvas, .eclipse-scroll-surface, [data-eclipse-scroll="true"], .floating-gemini-tile, .eclipse-chat-window, .eclipse-motion-surface, [data-motion-animating="true"], [data-size-animating="true"]'
+              '[data-no-ripple="true"], .aether-ide-surface, .onenote-editor-canvas, .gemini-chat-canvas, .eclipse-scroll-surface, [data-eclipse-scroll="true"], .floating-gemini-tile, .eclipse-chat-window, .eclipse-motion-surface, [data-motion-animating="true"], [data-size-animating="true"]'
             )
           ) {
             return false;
@@ -382,7 +382,7 @@ export function usePointerSpotlightEngine({
       if (e.button === 2) {
         const isInteractiveBlock = Boolean(
           (e.target as HTMLElement | null)?.closest?.(
-            '.onenote-table-block, [data-table-block], [data-drawing-block], [data-diagram-block]'
+            '[data-no-ripple="true"], .aether-ide-surface, [data-custom-context-menu="true"], .onenote-table-block, [data-table-block], [data-drawing-block], [data-diagram-block]'
           )
         );
         if (isInteractiveBlock) {
@@ -1172,6 +1172,15 @@ export function usePointerSpotlightEngine({
       const isDashboardCard = Boolean(targetEl?.closest?.('[data-dashboard-card]'));
       if (isDashboardCard && !hasDraggedRef.current && !isInput) {
         e.preventDefault();
+        return;
+      }
+
+      const isCustomMenuSurface = Boolean(
+        targetEl?.closest?.('[data-custom-context-menu="true"], .aether-ide-surface')
+      );
+      if (isCustomMenuSurface) {
+        // Let React onContextMenu handlers inside custom-menu surfaces (like Aether IDE Explorer) receive the event cleanly
+        hasDraggedRef.current = false;
         return;
       }
 

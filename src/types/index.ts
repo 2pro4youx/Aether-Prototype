@@ -512,11 +512,31 @@ export interface IdeFile {
   needsInitialRename?: boolean;
 }
 
+export interface IdeEditorPane {
+  id: string;
+  tabIds: string[];
+  activeFileId: string | null;
+}
+
+export type IdeLayoutNode =
+  | { type: 'leaf'; paneId: string }
+  | {
+      type: 'split';
+      id: string;
+      direction: 'horizontal' | 'vertical';
+      ratio: number;
+      first: IdeLayoutNode;
+      second: IdeLayoutNode;
+    };
+
 export interface IdeProjectData {
   folders: IdeFolder[];
   files: IdeFile[];
   openTabIds?: string[];
   activeFileId?: string | null;
+  panes?: IdeEditorPane[];
+  layoutTree?: IdeLayoutNode | null;
+  activePaneId?: string | null;
 }
 
 export interface Workspace {

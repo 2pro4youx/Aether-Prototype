@@ -80,7 +80,7 @@ const ALL_FAQ_TYPES: FaqQuestionType[] = [
   'coding',
 ];
 
-const SIZE_PRESETS = [3, 5, 8, 12, 15, 20, 25, 30, 40, 50];
+const SIZE_PRESETS = [5, 10, 15, 20, 30, 50];
 
 const CODING_LANG_OPTIONS = [
   { id: 'auto', label: 'Auto (From Sources)' },
@@ -768,20 +768,125 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
       {/* Size of Quiz + Topic Coverage Mix */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Size of Quiz */}
-        <div className={`rounded-xl border p-4 space-y-3 ${subtleCardClass}`}>
+        <div className={`rounded-xl border p-4 space-y-3.5 ${subtleCardClass}`}>
           <div className="flex items-center justify-between gap-2">
             <div>
               <h4 className="text-xs font-bold uppercase tracking-wider">Size of Quiz</h4>
               <p className={`text-xs mt-0.5 ${mutedTextClass}`}>
-                Select exact question count (1–50)
+                Adjust count in steps or pick a preset (1–50)
               </p>
             </div>
-            <span className="text-sm font-mono font-bold tabular-nums" style={{ color: accentText }}>
-              {faqCount} Questions
-            </span>
+            <div
+              className="px-2.5 py-1 rounded-lg border text-xs font-mono font-bold tabular-nums"
+              style={{
+                borderColor: `${activePalette.primary}45`,
+                backgroundColor: `${activePalette.primary}14`,
+                color: accentText,
+              }}
+            >
+              {faqCount} {faqCount === 1 ? 'Question' : 'Questions'}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* Primary Segmented Incrementation Bar: -5 | -1 | [Count] | +1 | +5 */}
+          <div className="flex items-center gap-2">
+            <div
+              className={`flex-1 grid grid-cols-5 rounded-xl border overflow-hidden divide-x ${
+                darkMode
+                  ? 'border-white/15 bg-slate-900/85 divide-white/10'
+                  : 'border-slate-300 bg-white divide-slate-200'
+              }`}
+            >
+              <button
+                type="button"
+                disabled={faqCount <= 1}
+                onClick={() => setFaqCount((c) => Math.max(1, c - 5))}
+                aria-label="Decrease by 5 questions"
+                className={`py-2 text-xs font-mono font-bold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                  darkMode ? 'hover:bg-white/10 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
+                }`}
+              >
+                -5
+              </button>
+              <button
+                type="button"
+                disabled={faqCount <= 1}
+                onClick={() => setFaqCount((c) => Math.max(1, c - 1))}
+                aria-label="Decrease by 1 question"
+                className={`py-2 flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                  darkMode ? 'hover:bg-white/10 text-slate-200' : 'hover:bg-slate-100 text-slate-800'
+                }`}
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <div className="flex items-center justify-center">
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={faqCount}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (Number.isFinite(val)) {
+                      setFaqCount(Math.min(50, Math.max(1, Math.round(val))));
+                    }
+                  }}
+                  aria-label="Custom Quiz count"
+                  className="w-full py-2 text-center bg-transparent text-xs font-mono font-bold focus:outline-none tabular-nums"
+                  style={{ color: accentText }}
+                />
+              </div>
+              <button
+                type="button"
+                disabled={faqCount >= 50}
+                onClick={() => setFaqCount((c) => Math.min(50, c + 1))}
+                aria-label="Increase by 1 question"
+                className={`py-2 flex items-center justify-center transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                  darkMode ? 'hover:bg-white/10 text-slate-200' : 'hover:bg-slate-100 text-slate-800'
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={faqCount >= 50}
+                onClick={() => setFaqCount((c) => Math.min(50, c + 5))}
+                aria-label="Increase by 5 questions"
+                className={`py-2 text-xs font-mono font-bold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                  darkMode ? 'hover:bg-white/10 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
+                }`}
+              >
+                +5
+              </button>
+            </div>
+          </div>
+
+          {/* Fine Range Scrubber */}
+          <div className="flex items-center gap-2.5">
+            <span className={`text-[10px] font-mono tabular-nums ${mutedTextClass}`}>1</span>
+            <input
+              type="range"
+              min={1}
+              max={50}
+              step={1}
+              value={faqCount}
+              onChange={(e) => setFaqCount(Number(e.target.value))}
+              aria-label="Quiz question count slider"
+              className="flex-1 h-1.5 rounded-full appearance-none cursor-pointer"
+              style={{
+                accentColor: activePalette.primary,
+                background: `linear-gradient(to right, ${activePalette.primary} 0%, ${activePalette.primary} ${Math.round(
+                  ((faqCount - 1) / 49) * 100
+                )}%, ${darkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)'} ${Math.round(
+                  ((faqCount - 1) / 49) * 100
+                )}%, ${darkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)'} 100%)`,
+              }}
+            />
+            <span className={`text-[10px] font-mono tabular-nums ${mutedTextClass}`}>50</span>
+          </div>
+
+          {/* Evenly Distributed Quick Presets */}
+          <div className="grid grid-cols-6 gap-1.5">
             {SIZE_PRESETS.map((preset) => {
               const active = faqCount === preset;
               return (
@@ -789,11 +894,11 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
                   key={preset}
                   type="button"
                   onClick={() => setFaqCount(preset)}
-                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold transition cursor-pointer tabular-nums ${
+                  className={`py-1.5 rounded-lg border text-xs font-mono font-bold transition cursor-pointer tabular-nums text-center ${
                     active
                       ? 'text-slate-950 border-transparent shadow-xs'
                       : darkMode
-                      ? 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                      ? 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10'
                       : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
                   }`}
                   style={active ? { backgroundColor: activePalette.primary } : undefined}
@@ -802,47 +907,6 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
                 </button>
               );
             })}
-
-            <div
-              className={`ml-auto flex items-center rounded-lg border overflow-hidden ${
-                darkMode ? 'border-white/15 bg-slate-900/80' : 'border-slate-300 bg-white'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => setFaqCount((c) => Math.max(1, c - 1))}
-                aria-label="Decrease Quiz count"
-                className={`p-1.5 transition cursor-pointer ${
-                  darkMode ? 'hover:bg-white/10 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
-                }`}
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <input
-                type="number"
-                min={1}
-                max={50}
-                value={faqCount}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (Number.isFinite(val)) {
-                    setFaqCount(Math.min(50, Math.max(1, Math.round(val))));
-                  }
-                }}
-                aria-label="Custom Quiz count"
-                className="w-11 text-center bg-transparent text-xs font-mono font-bold focus:outline-none tabular-nums"
-              />
-              <button
-                type="button"
-                onClick={() => setFaqCount((c) => Math.min(50, c + 1))}
-                aria-label="Increase Quiz count"
-                className={`p-1.5 transition cursor-pointer ${
-                  darkMode ? 'hover:bg-white/10 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
-                }`}
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            </div>
           </div>
         </div>
 
