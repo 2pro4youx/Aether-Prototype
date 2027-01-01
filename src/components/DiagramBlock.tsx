@@ -85,33 +85,33 @@ export function createDefaultDiagramData(): DiagramData {
     nodes: [
       {
         id: 'n-start',
-        shape: 'pill',
-        x: 64,
+        shape: 'rounded',
+        x: 56,
         y: 132,
-        w: 124,
-        h: 52,
-        label: 'Start',
+        w: 136,
+        h: 58,
+        label: 'Input Card',
         color: 'accent',
       },
       {
         id: 'n-process',
-        shape: 'rounded',
-        x: 268,
-        y: 126,
+        shape: 'rect',
+        x: 276,
+        y: 131,
         w: 148,
-        h: 64,
-        label: 'Process',
+        h: 60,
+        label: 'Process Box',
         color: 'cyan',
       },
       {
         id: 'n-decision',
-        shape: 'diamond',
-        x: 496,
-        y: 112,
-        w: 132,
-        h: 92,
-        label: 'Valid?',
-        color: 'amber',
+        shape: 'rounded',
+        x: 508,
+        y: 132,
+        w: 136,
+        h: 58,
+        label: 'Output Card',
+        color: 'emerald',
       },
     ],
     edges: [
@@ -244,11 +244,11 @@ const SHAPE_DEFS: Array<{
   defaultH: number;
   defaultLabel: string;
 }> = [
-  { type: 'rect', label: 'Box', defaultW: 136, defaultH: 60, defaultLabel: 'Step' },
-  { type: 'rounded', label: 'Card', defaultW: 144, defaultH: 62, defaultLabel: 'Module' },
+  { type: 'rounded', label: 'Card', defaultW: 144, defaultH: 60, defaultLabel: 'Card' },
+  { type: 'rect', label: 'Box', defaultW: 138, defaultH: 56, defaultLabel: 'Box' },
   { type: 'diamond', label: 'Decision', defaultW: 128, defaultH: 88, defaultLabel: 'Check?' },
   { type: 'ellipse', label: 'Circle', defaultW: 120, defaultH: 68, defaultLabel: 'State' },
-  { type: 'pill', label: 'Pill', defaultW: 128, defaultH: 48, defaultLabel: 'Endpoint' },
+  { type: 'pill', label: 'Pill', defaultW: 128, defaultH: 48, defaultLabel: 'Tag' },
 ];
 
 const renderShapeIcon = (type: DiagramShapeType) => {
@@ -369,8 +369,9 @@ interface ResolvedEdgeSpec {
 }
 
 /**
- * Resolves exact port offsets for every edge, automatically fanning out parallel edges
- * that share the same side & bucket so connectors never bunch onto one overlapping pixel.
+ * Resolves exact port offsets and non-crossing channel lanes for every edge.
+ * Edges sharing a node side automatically sort monotonically by target position
+ * and step into distinct parallel lanes so links never overlap or cross.
  */
 function resolveAllEdgePorts(
   edges: DiagramEdge[],
@@ -384,6 +385,7 @@ function resolveAllEdgePorts(
     side: DiagramPortSide;
     explicitOffset?: number;
     otherCenter: number;
+    primaryGap: number;
   };
   const sideGroups = new Map<string, PortRef[]>();
 
@@ -407,6 +409,10 @@ function resolveAllEdgePorts(
 
     const aOtherAxis = fp === 'left' || fp === 'right' ? b.y + b.h / 2 : b.x + b.w / 2;
     const bOtherAxis = tp === 'left' || tp === 'right' ? a.y + a.h / 2 : a.x + a.w / 2;
+    const primaryGapFrom =
+      fp === 'left' || fp === 'right'
+        ? Math.abs(b.x + b.w / 2 - (a.x + a.w / 2)) - (a.w + b.w) / 2
+        : Math.abs(b.y + b.h / 2 - (a.y + a.h / 2)) - (a.h + b.h) / 2;
 
     const kFrom = `${edge.from}:${fp}`;
     const listFrom = sideGroups.get(kFrom) || [];
@@ -417,6 +423,7 @@ function resolveAllEdgePorts(
       side: fp,
       explicitOffset: edge.fromOffset,
       otherCenter: aOtherAxis,
+      primaryGap: Math.max(24, primaryGapFrom),
     });
     sideGroups.set(kFrom, listFrom);
 
@@ -429,6 +436,7 @@ function resolveAllEdgePorts(
       side: tp,
       explicitOffset: edge.toOffset,
       otherCenter: bOtherAxis,
+      primaryGap: Math.max(24, primaryGapFrom),
     });
     sideGroups.set(kTo, listTo);
   }
@@ -436,10 +444,9 @@ function resolveAllEdgePorts(
   for (const [, refs] of sideGroups) {
     if (refs.length <= 1) continue;
 
-    // Group by nearly identical offset buckets (~0.04) so intentionally distinct sites stay exact,
-    // while overlapping edges sharing one spot automatically distribute evenly.
     refs.sort((x, y) => x.otherCenter - y.otherCenter);
 
+    // Distribute overlapping bucket offsets evenly along the side
     const bucketMap = new Map<number, PortRef[]>();
     for (const r of refs) {
       const bucket = Math.round(clampOffset(r.explicitOffset) * 20);
@@ -462,11 +469,55 @@ function resolveAllEdgePorts(
         if (!entry) return;
         if (item.role === 'from') {
           entry.fromOffset = distributed;
-          entry.laneShift = (idx - (n - 1) / 2) * 5;
         } else {
           entry.toOffset = distributed;
         }
       });
+    }
+
+    // Assign crossing-free parallel lane shifts for outgoing fan-outs:
+    // Furthest upper & lower branches turn closest to the source block;
+    // inner branches step progressively further outward toward targets.
+    const fromRefs = refs.filter((r) => r.role === 'from');
+    if (fromRefs.length > 1) {
+      const srcNode = nodeMap.get(fromRefs[0].nodeId);
+      if (srcNode) {
+        const side = fromRefs[0].side;
+        const minGap = Math.min(...fromRefs.map((r) => r.primaryGap));
+        const laneStep = Math.min(10, Math.max(5.5, (minGap - 22) / Math.max(2, fromRefs.length)));
+
+        const negBranches: Array<{ edgeId: string; dist: number }> = [];
+        const posBranches: Array<{ edgeId: string; dist: number }> = [];
+
+        for (const r of fromRefs) {
+          const entry = resolved.get(r.edgeId);
+          if (!entry) continue;
+          const pt = getPortPoint(srcNode, side, entry.fromOffset);
+          const portCoord = side === 'left' || side === 'right' ? pt.y : pt.x;
+          const delta = r.otherCenter - portCoord;
+          if (delta < -2) {
+            negBranches.push({ edgeId: r.edgeId, dist: Math.abs(delta) });
+          } else if (delta > 2) {
+            posBranches.push({ edgeId: r.edgeId, dist: Math.abs(delta) });
+          }
+        }
+
+        const assignBranchLanes = (list: Array<{ edgeId: string; dist: number }>) => {
+          if (list.length === 0) return;
+          // Largest deviation from port axis gets the innermost turn (earliest along outgoing normal)
+          list.sort((a, b) => b.dist - a.dist);
+          const midRank = (list.length - 1) / 2;
+          list.forEach((item, rank) => {
+            const entry = resolved.get(item.edgeId);
+            if (entry) {
+              entry.laneShift = (rank - midRank) * laneStep;
+            }
+          });
+        };
+
+        assignBranchLanes(negBranches);
+        assignBranchLanes(posBranches);
+      }
     }
   }
 
@@ -560,8 +611,19 @@ function roundedPolylineSvgPath(
   return { d, midX, midY };
 }
 
-function getControlOffset(side: DiagramPortSide, dist: number): { dx: number; dy: number } {
-  const d = Math.max(30, Math.min(115, dist * 0.44));
+function getControlOffset(
+  side: DiagramPortSide,
+  dx: number,
+  dy: number,
+  opposingForward: boolean
+): { dx: number; dy: number } {
+  const dist = Math.hypot(dx, dy);
+  const d = opposingForward
+    ? side === 'left' || side === 'right'
+      ? Math.max(16, Math.min(92, Math.abs(dx) * 0.46))
+      : Math.max(16, Math.min(92, Math.abs(dy) * 0.46))
+    : Math.max(26, Math.min(100, dist * 0.38));
+
   switch (side) {
     case 'top':
       return { dx: 0, dy: -d };
@@ -579,17 +641,17 @@ function buildEdgePath(
   p2: { x: number; y: number },
   fromPort: DiagramPortSide,
   toPort: DiagramPortSide,
-  routeStyle: DiagramEdgeRouteStyle = 'bezier',
+  routeStyle: DiagramEdgeRouteStyle = 'orthogonal',
   laneShift = 0
 ) {
-  if (routeStyle === 'orthogonal') {
-    const n1 = getSideNormal(fromPort);
-    const n2 = getSideNormal(toPort);
-    const dx = p2.x - p1.x;
-    const dy = p2.y - p1.y;
+  const n1 = getSideNormal(fromPort);
+  const n2 = getSideNormal(toPort);
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const fromH = fromPort === 'left' || fromPort === 'right';
+  const toH = toPort === 'left' || toPort === 'right';
 
-    const fromH = fromPort === 'left' || fromPort === 'right';
-    const toH = toPort === 'left' || toPort === 'right';
+  if (routeStyle === 'orthogonal') {
     const stub = 18;
     const s1 = { x: p1.x + n1.nx * stub, y: p1.y + n1.ny * stub };
     const s2 = { x: p2.x + n2.nx * stub, y: p2.y + n2.ny * stub };
@@ -598,40 +660,40 @@ function buildEdgePath(
 
     if (fromH && toH) {
       if (fromPort !== toPort && n1.nx * dx > 8) {
-        // Clean opposing horizontal channel (e.g., right -> left)
+        // Clean opposing horizontal channel (e.g., right -> left or left -> right)
         if (Math.abs(dy) < 2) {
           pts.push(p2);
         } else {
-          const midX = p1.x + dx * 0.5 + laneShift;
+          // Positive laneShift shifts outward along n1.nx (closer to target);
+          // Negative laneShift shifts inward (closer to source)
+          const midX = p1.x + dx * 0.5 + n1.nx * laneShift;
           const clampedMid =
             n1.nx > 0
-              ? Math.max(p1.x + 12, Math.min(p2.x - 12, midX))
-              : Math.min(p1.x - 12, Math.max(p2.x + 12, midX));
+              ? Math.max(p1.x + 12, Math.min(p2.x - 14, midX))
+              : Math.min(p1.x - 12, Math.max(p2.x + 14, midX));
           pts.push({ x: clampedMid, y: p1.y }, { x: clampedMid, y: p2.y }, p2);
         }
       } else if (fromPort === toPort) {
-        // Same-side outer bracket
         const outerX =
           fromPort === 'right'
             ? Math.max(s1.x, s2.x) + Math.abs(laneShift) + 8
             : Math.min(s1.x, s2.x) - Math.abs(laneShift) - 8;
         pts.push({ x: outerX, y: p1.y }, { x: outerX, y: p2.y }, p2);
       } else {
-        // Wrap-around U-jog when nodes are reversed
         const midY = (p1.y + p2.y) / 2 + (Math.abs(dy) < 40 ? 48 : 0);
         pts.push(s1, { x: s1.x, y: midY }, { x: s2.x, y: midY }, s2, p2);
       }
     } else if (!fromH && !toH) {
       if (fromPort !== toPort && n1.ny * dy > 8) {
-        // Clean opposing vertical channel (e.g., bottom -> top)
+        // Clean opposing vertical channel (e.g., bottom -> top or top -> bottom)
         if (Math.abs(dx) < 2) {
           pts.push(p2);
         } else {
-          const midY = p1.y + dy * 0.5 + laneShift;
+          const midY = p1.y + dy * 0.5 + n1.ny * laneShift;
           const clampedMid =
             n1.ny > 0
-              ? Math.max(p1.y + 12, Math.min(p2.y - 12, midY))
-              : Math.min(p1.y - 12, Math.max(p2.y + 12, midY));
+              ? Math.max(p1.y + 12, Math.min(p2.y - 14, midY))
+              : Math.min(p1.y - 12, Math.max(p2.y + 14, midY));
           pts.push({ x: p1.x, y: clampedMid }, { x: p2.x, y: clampedMid }, p2);
         }
       } else if (fromPort === toPort) {
@@ -645,7 +707,6 @@ function buildEdgePath(
         pts.push(s1, { x: midX, y: s1.y }, { x: midX, y: s2.y }, s2, p2);
       }
     } else if (fromH && !toH) {
-      // Horizontal out -> Vertical into target
       const forwardX = n1.nx * dx > 8;
       const forwardY = n2.ny * dy < -8;
       if (forwardX && forwardY) {
@@ -654,7 +715,6 @@ function buildEdgePath(
         pts.push(s1, { x: s1.x, y: s2.y }, s2, p2);
       }
     } else {
-      // Vertical out -> Horizontal into target
       const forwardY = n1.ny * dy > 8;
       const forwardX = n2.nx * dx < -8;
       if (forwardY && forwardX) {
@@ -664,12 +724,15 @@ function buildEdgePath(
       }
     }
 
-    return roundedPolylineSvgPath(pts, 8);
+    return roundedPolylineSvgPath(pts, 10);
   }
 
-  const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-  const c1Off = getControlOffset(fromPort, dist);
-  const c2Off = getControlOffset(toPort, dist);
+  const opposingForward =
+    (fromH && toH && fromPort !== toPort && n1.nx * dx > 8) ||
+    (!fromH && !toH && fromPort !== toPort && n1.ny * dy > 8);
+
+  const c1Off = getControlOffset(fromPort, dx, dy, opposingForward);
+  const c2Off = getControlOffset(toPort, dx, dy, opposingForward);
   const c1 = { x: p1.x + c1Off.dx, y: p1.y + c1Off.dy };
   const c2 = { x: p2.x + c2Off.dx, y: p2.y + c2Off.dy };
 
@@ -808,7 +871,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
   const selectedIdSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
   const primarySelectedNodeId = selectedNodeIds.length === 1 ? selectedNodeIds[0] : null;
-  const diagramRouteStyle: DiagramEdgeRouteStyle = activeData.defaultRouteStyle || 'bezier';
+  const diagramRouteStyle: DiagramEdgeRouteStyle = activeData.defaultRouteStyle || 'orthogonal';
 
   const nodeMap = useMemo(() => {
     const map = new Map<string, DiagramNode>();
@@ -1088,10 +1151,10 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       const placeLeft =
         incomingSource && parent.x + parent.w / 2 < incomingSource.x + incomingSource.w / 2;
 
-      const childW = 140;
-      const childH = 44;
-      const gapX = 56;
-      const yOffset = (siblingCount === 0 ? 0 : siblingCount % 2 === 1 ? Math.ceil(siblingCount / 2) : -siblingCount / 2) * 58;
+      const childW = 144;
+      const childH = 46;
+      const gapX = 76;
+      const yOffset = (siblingCount === 0 ? 0 : siblingCount % 2 === 1 ? Math.ceil(siblingCount / 2) : -siblingCount / 2) * 62;
 
       let childX = snap(placeLeft ? parent.x - gapX - childW : parent.x + parent.w + gapX);
       let childY = snap(parent.y + (parent.h - childH) / 2 + yOffset);
@@ -1100,19 +1163,19 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       for (let guard = 0; guard < 10; guard++) {
         const overlaps = safeData.nodes.some(
           (n) =>
-            childX < n.x + n.w + 12 &&
-            childX + childW + 12 > n.x &&
-            childY < n.y + n.h + 12 &&
-            childY + childH + 12 > n.y
+            childX < n.x + n.w + 14 &&
+            childX + childW + 14 > n.x &&
+            childY < n.y + n.h + 14 &&
+            childY + childH + 14 > n.y
         );
         if (!overlaps) break;
-        childY = snap(childY + 54);
+        childY = snap(childY + 58);
       }
 
       const newNodeId = `n-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const newNode: DiagramNode = {
         id: newNodeId,
-        shape: parent.shape === 'pill' ? 'rounded' : 'pill',
+        shape: parent.shape === 'rounded' ? 'rect' : 'rounded',
         x: childX,
         y: childY,
         w: childW,
@@ -1134,7 +1197,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         routeStyle: safeData.defaultRouteStyle || 'orthogonal',
         arrowEnd: true,
         arrowStart: false,
-        dashed: parent.shape === 'rounded' && newNode.shape === 'pill',
+        dashed: false,
       };
 
       commitChange({
@@ -1773,15 +1836,19 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         const tp = spec?.tp || edge.toPort || best.toPort;
         const p1 = getPortPoint(a, fp, spec?.fromOffset ?? edge.fromOffset ?? 0.5);
         const p2 = getPortPoint(b, tp, spec?.toOffset ?? edge.toOffset ?? 0.5);
-        const style = edge.routeStyle || safeData.defaultRouteStyle || 'bezier';
+        const style = edge.routeStyle || safeData.defaultRouteStyle || 'orthogonal';
         const { d, midX, midY } = buildEdgePath(p1, p2, fp, tp, style, spec?.laneShift || 0);
+        const branchColorId =
+          b.color && b.color !== 'slate' ? b.color : a.color && a.color !== 'slate' ? a.color : undefined;
+        const tok = branchColorId ? getToken(branchColorId) : undefined;
+        const strokeCol = tok ? (darkMode ? tok.darkStroke : tok.lightStroke) : edgeColor;
         const dashAttr = edge.dashed ? 'stroke-dasharray="6 4"' : '';
         const endMarker = edge.arrowEnd !== false ? 'marker-end="url(#exp-arrow-end)"' : '';
         const startMarker = edge.arrowStart ? 'marker-start="url(#exp-arrow-start)"' : '';
         const lbl = edge.label
-          ? `<text x="${midX}" y="${midY - 6}" text-anchor="middle" fill="${edgeColor}" font-family="system-ui,sans-serif" font-size="11" font-weight="600">${escapeXml(edge.label)}</text>`
+          ? `<text x="${midX}" y="${midY - 6}" text-anchor="middle" fill="${strokeCol}" font-family="system-ui,sans-serif" font-size="11" font-weight="600">${escapeXml(edge.label)}</text>`
           : '';
-        return `<path d="${d}" fill="none" stroke="${bg}" stroke-width="5.5" stroke-opacity="0.9" /><path d="${d}" fill="none" stroke="${edgeColor}" stroke-width="2" ${dashAttr} ${endMarker} ${startMarker} />${lbl}`;
+        return `<path d="${d}" fill="none" stroke="${bg}" stroke-width="6" stroke-opacity="0.92" stroke-linecap="round" /><path d="${d}" fill="none" stroke="${strokeCol}" stroke-width="2.1" stroke-linecap="round" ${dashAttr} ${endMarker} ${startMarker} /><circle cx="${p1.x}" cy="${p1.y}" r="2.6" fill="${strokeCol}" />${lbl}`;
       })
       .join('');
 
@@ -1966,9 +2033,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           : `inset 0 0 2px 1px rgba(255,255,255,0.7), 0 10px 26px -10px rgba(15,23,42,0.10)`,
       }}
     >
-      {/* Top Toolbar: Title | Shapes + Arrow + Connector/Mindmap Tools | Zoom + Undo/Redo + Grid + SVG + Clear + Fullscreen/Exit */}
+      {/* Top Toolbar: Left Title | Center Interactive Tools (inline on desktop, clean Row 2 below header on narrow/mobile so Exit always stays pinned top-right) | Right Utility & Fullscreen/Exit */}
       <div
-        className={`px-2.5 sm:px-3 py-2 border-b flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 transition-colors ${
+        className={`px-2.5 sm:px-3 py-2 border-b flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 transition-colors ${
           darkMode
             ? 'bg-slate-900/75 border-white/10 text-slate-200'
             : 'bg-slate-50/90 border-slate-200/80 text-slate-700'
@@ -1983,7 +2050,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             onChange={(e) => onChange({ ...safeData, title: e.target.value })}
             placeholder="Flow Diagram"
             title="Click to edit diagram name"
-            className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 min-w-0 flex-1 max-w-[140px] sm:max-w-[190px] truncate placeholder:opacity-50"
+            className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 min-w-0 flex-1 max-w-[130px] sm:max-w-[170px] truncate placeholder:opacity-50"
             style={{ color: accentColor }}
           />
           <span
@@ -1995,10 +2062,12 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           </span>
         </div>
 
-        {/* Center: 5 Core Shapes + Arrow Connect Tool + Connector Route + Tidy + Fit View */}
+        {/* Center: Core Shapes + Arrow + Connector Route / Tidy / Fit (drops cleanly to Row 2 below top bar on <lg so Exit never sits between buttons) */}
         <div
           data-lenis-prevent-horizontal
-          className="order-3 sm:order-none w-full sm:w-auto flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full pb-0.5 sm:pb-0"
+          className={`order-last lg:order-none w-full lg:w-auto pt-1.5 lg:pt-0 border-t lg:border-t-0 flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full shrink-0 ${
+            darkMode ? 'border-white/8' : 'border-slate-200/70'
+          }`}
         >
           {SHAPE_DEFS.map((s) => (
             <button
@@ -2013,7 +2082,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               title={`Add ${s.label} shape`}
             >
               <span style={{ color: accentColor }}>{renderShapeIcon(s.type)}</span>
-              <span className="hidden lg:inline">{s.label}</span>
+              <span className="hidden 2xl:inline">{s.label}</span>
             </button>
           ))}
 
@@ -2042,7 +2111,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                   }
                 : undefined
             }
-            title="Connect two shapes with an arrow (or drag from any block's 12 edge site dots)"
+            title="Connect two shapes with an arrow (or drag from any block's edge site dots)"
           >
             <MoveRight className="w-3.5 h-3.5 shrink-0" />
             <span>Arrow</span>
@@ -2059,7 +2128,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             title={`Connector routing: ${diagramRouteStyle === 'orthogonal' ? 'Elbow / Subway' : 'Curved Bezier'} (Click to switch)`}
           >
             <Spline className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
-            <span className="hidden md:inline">
+            <span className="hidden xl:inline">
               {diagramRouteStyle === 'orthogonal' ? 'Elbow' : 'Curved'}
             </span>
           </button>
@@ -2075,7 +2144,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             title="Auto-tidy diagram hierarchy & eliminate overlaps"
           >
             <LayoutGrid className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
-            <span className="hidden xl:inline">Tidy</span>
+            <span className="hidden 2xl:inline">Tidy</span>
           </button>
 
           <button
@@ -2089,11 +2158,11 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             title="Fit entire diagram / mindmap to viewport"
           >
             <Scan className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
-            <span className="hidden xl:inline">Fit</span>
+            <span className="hidden 2xl:inline">Fit</span>
           </button>
         </div>
 
-        {/* Right: Zoom Slider, Undo(1), Redo(2), Grid Snap(3), Export SVG(4), Clear(5), Fullscreen/Exit(6) */}
+        {/* Right: Zoom Slider, Undo(1), Redo(2), Grid Snap(3), Export SVG(4), Clear(5), Fullscreen/Exit(6) — always pinned far top-right */}
         <div
           data-lenis-prevent-horizontal
           className="flex items-center gap-0.5 sm:gap-1 shrink-0 max-w-full overflow-x-auto no-scrollbar"
@@ -2120,7 +2189,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               value={zoom}
               onChange={(e) => applyZoom(Number(e.target.value))}
               onPointerDown={(e) => e.stopPropagation()}
-              className="hidden sm:block w-14 md:w-16 h-1 cursor-pointer rounded-full"
+              className="hidden sm:block w-12 md:w-14 h-1 cursor-pointer rounded-full"
               style={{ accentColor }}
               title={`Zoom: ${Math.round(zoom * 100)}%`}
               aria-label="Diagram zoom level"
@@ -2212,13 +2281,12 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             <Eraser className="w-3.5 h-3.5" />
           </button>
           <div className={`w-px h-4 mx-0.5 shrink-0 ${darkMode ? 'bg-white/12' : 'bg-slate-200'}`} />
-          {/* 6th button: Fullscreen / Exit — contrast-adaptive across OLEDPitch, OLEDBlack, solid & light palettes */}
           <button
             type="button"
             onClick={() => setIsFullscreen((prev) => !prev)}
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer shrink-0 ${
+            className={`p-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer shrink-0 ${
               isFullscreen
-                ? 'shadow-sm'
+                ? 'px-2 shadow-sm'
                 : darkMode
                 ? 'bg-white/[0.08] border-white/20 text-slate-100 hover:bg-white/[0.16] hover:text-white'
                 : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100 hover:text-slate-950'
@@ -2533,16 +2601,45 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             backfaceVisibility: 'hidden',
           }}
         >
-          {/* SVG Layer: Distributed Connectors + Halo Crossings + Live Preview */}
+          {/* SVG Layer: Color-Coded Distributed Connectors + Halo Crossings + Port Anchors */}
           <svg width="1" height="1" className="absolute left-0 top-0 pointer-events-none z-10 overflow-visible">
             <defs>
+              {palette.map((tok) => {
+                const col = darkMode ? tok.darkStroke : tok.lightStroke;
+                return (
+                  <React.Fragment key={tok.id}>
+                    <marker
+                      id={`${markerIdBase}-end-${tok.id}`}
+                      viewBox="0 0 10 10"
+                      refX="8.4"
+                      refY="5"
+                      markerWidth="6"
+                      markerHeight="6"
+                      orient="auto-start-reverse"
+                    >
+                      <path d="M 0 1.4 L 9.2 5 L 0 8.6 z" fill={col} />
+                    </marker>
+                    <marker
+                      id={`${markerIdBase}-start-${tok.id}`}
+                      viewBox="0 0 10 10"
+                      refX="1.6"
+                      refY="5"
+                      markerWidth="6"
+                      markerHeight="6"
+                      orient="auto"
+                    >
+                      <path d="M 10 1.4 L 0.8 5 L 10 8.6 z" fill={col} />
+                    </marker>
+                  </React.Fragment>
+                );
+              })}
               <marker
                 id={`${markerIdBase}-end`}
                 viewBox="0 0 10 10"
-                refX="8.2"
+                refX="8.4"
                 refY="5"
-                markerWidth="6.5"
-                markerHeight="6.5"
+                markerWidth="6"
+                markerHeight="6"
                 orient="auto-start-reverse"
               >
                 <path d="M 0 1.4 L 9.2 5 L 0 8.6 z" fill={defaultEdgeStroke} />
@@ -2550,10 +2647,10 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               <marker
                 id={`${markerIdBase}-end-active`}
                 viewBox="0 0 10 10"
-                refX="8.2"
+                refX="8.4"
                 refY="5"
-                markerWidth="7"
-                markerHeight="7"
+                markerWidth="6.8"
+                markerHeight="6.8"
                 orient="auto-start-reverse"
               >
                 <path d="M 0 1.4 L 9.2 5 L 0 8.6 z" fill={accentColor} />
@@ -2561,10 +2658,10 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               <marker
                 id={`${markerIdBase}-start`}
                 viewBox="0 0 10 10"
-                refX="1.8"
+                refX="1.6"
                 refY="5"
-                markerWidth="6.5"
-                markerHeight="6.5"
+                markerWidth="6"
+                markerHeight="6"
                 orient="auto"
               >
                 <path d="M 10 1.4 L 0.8 5 L 10 8.6 z" fill={defaultEdgeStroke} />
@@ -2572,10 +2669,10 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               <marker
                 id={`${markerIdBase}-start-active`}
                 viewBox="0 0 10 10"
-                refX="1.8"
+                refX="1.6"
                 refY="5"
-                markerWidth="7"
-                markerHeight="7"
+                markerWidth="6.8"
+                markerHeight="6.8"
                 orient="auto"
               >
                 <path d="M 10 1.4 L 0.8 5 L 10 8.6 z" fill={accentColor} />
@@ -2603,18 +2700,32 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                 spec?.laneShift || 0
               );
 
+              // Match each link's visual identity cleanly to its branch/track color
+              const branchColorId =
+                toNode.color && toNode.color !== 'slate'
+                  ? toNode.color
+                  : fromNode.color && fromNode.color !== 'slate'
+                  ? fromNode.color
+                  : undefined;
+              const branchToken = branchColorId ? getToken(branchColorId) : undefined;
+              const baseStrokeColor = branchToken
+                ? darkMode
+                  ? branchToken.darkStroke
+                  : branchToken.lightStroke
+                : defaultEdgeStroke;
+
               const isSelected = selectedEdgeId === edge.id;
               const isHovered = hoveredEdgeId === edge.id;
               const touchesSelectedNode =
                 selectedIdSet.has(edge.from) || selectedIdSet.has(edge.to);
               const active = isSelected || isHovered || touchesSelectedNode;
-              const strokeColor = isSelected || isHovered
-                ? accentColor
-                : touchesSelectedNode
-                ? darkMode
-                  ? '#e2e8f0'
-                  : '#1e293b'
-                : defaultEdgeStroke;
+              const strokeColor = isSelected || isHovered ? accentColor : baseStrokeColor;
+              const markerSuffix =
+                isSelected || isHovered
+                  ? '-active'
+                  : branchToken
+                  ? `-${branchToken.id}`
+                  : '';
 
               return (
                 <g key={edge.id}>
@@ -2639,13 +2750,13 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                       setEditingNodeId(null);
                     }}
                   />
-                  {/* Canvas-matched under-stroke halo keeps crossings crisp and readable */}
+                  {/* Canvas-matched under-stroke halo keeps crossings razor-sharp */}
                   <path
                     d={d}
                     fill="none"
                     stroke={canvasBg}
-                    strokeOpacity={0.92}
-                    strokeWidth={5.5}
+                    strokeOpacity={0.94}
+                    strokeWidth={6}
                     strokeLinecap="round"
                   />
                   {/* Soft glow when selected */}
@@ -2654,37 +2765,46 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                       d={d}
                       fill="none"
                       stroke={accentColor}
-                      strokeOpacity={0.28}
-                      strokeWidth={7.5}
+                      strokeOpacity={0.3}
+                      strokeWidth={8}
                       strokeLinecap="round"
                     />
                   )}
-                  {/* Primary Connector Path */}
+                  {/* Primary Distinct Connector Path */}
                   <path
                     d={d}
                     fill="none"
                     stroke={strokeColor}
-                    strokeWidth={active ? 2.4 : 1.9}
+                    strokeOpacity={active ? 1 : 0.88}
+                    strokeWidth={active ? 2.7 : 2.15}
                     strokeDasharray={edge.dashed ? '6 4' : undefined}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     markerEnd={
                       edge.arrowEnd !== false
-                        ? `url(#${markerIdBase}-end${isSelected || isHovered ? '-active' : ''})`
+                        ? `url(#${markerIdBase}-end${markerSuffix})`
                         : undefined
                     }
                     markerStart={
                       edge.arrowStart
-                        ? `url(#${markerIdBase}-start${isSelected || isHovered ? '-active' : ''})`
+                        ? `url(#${markerIdBase}-start${markerSuffix})`
                         : undefined
                     }
                   />
-                  {/* Endpoint anchor dots when edge is active/selected for instant traceability */}
-                  {active && (
-                    <>
-                      <circle cx={p1.x} cy={p1.y} r={3} fill={strokeColor} />
-                      {edge.arrowEnd === false && <circle cx={p2.x} cy={p2.y} r={3} fill={strokeColor} />}
-                    </>
+                  {/* Crisp endpoint anchor dot at source port for instant traceability */}
+                  <circle
+                    cx={p1.x}
+                    cy={p1.y}
+                    r={active ? 3.2 : 2.6}
+                    fill={strokeColor}
+                  />
+                  {edge.arrowEnd === false && (
+                    <circle
+                      cx={p2.x}
+                      cy={p2.y}
+                      r={active ? 3.2 : 2.6}
+                      fill={strokeColor}
+                    />
                   )}
                   {/* Optional Edge Label */}
                   {edge.label && (

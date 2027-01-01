@@ -119,24 +119,24 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
   }
 
   // Strictly disjoint horizontal columns (x-intervals never intersect) with wide connector lanes
-  const CENTER_X = 468;
-  const HUB_W = 172;
-  const TOPIC_W = 148;
-  const LEAF_W = 138;
-  const HUB_TOPIC_GAP = 56;
-  const TOPIC_LEAF_GAP = 46;
-  const LEAF_GAP_Y = 14;
-  const TOPIC_GAP_Y = 24;
-  const TRACK_GAP_Y = 44;
+  const CENTER_X = 540;
+  const HUB_W = 176;
+  const TOPIC_W = 152;
+  const LEAF_W = 148;
+  const HUB_TOPIC_GAP = 84;
+  const TOPIC_LEAF_GAP = 82;
+  const LEAF_GAP_Y = 18;
+  const TOPIC_GAP_Y = 28;
+  const TRACK_GAP_Y = 52;
 
   const nodes: DiagramNode[] = [];
   const edges: DiagramEdge[] = [];
 
-  // Root Title Pill centered at top of spine
-  const rootSize = estimateNodeSize(rootLabel, 'pill', 216, 48);
+  // Root Title Card centered at top of spine
+  const rootSize = estimateNodeSize(rootLabel, 'rounded', 224, 52);
   const rootNode: DiagramNode = {
     id: 'mm-root',
-    shape: 'pill',
+    shape: 'rounded',
     x: snap12(CENTER_X - rootSize.w / 2),
     y: 24,
     w: rootSize.w,
@@ -146,7 +146,7 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
   };
   nodes.push(rootNode);
 
-  let cursorY = rootNode.y + rootNode.h + 44;
+  let cursorY = rootNode.y + rootNode.h + 48;
   let prevSpineId = rootNode.id;
 
   normalizedTracks.forEach((track, trackIdx) => {
@@ -157,10 +157,10 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
     const hubSize = estimateNodeSize(hubLabel, 'rounded', HUB_W, 56);
 
     const topicLayouts = track.nodes.map((topic) => {
-      const tSize = estimateNodeSize(topic.label, 'rounded', TOPIC_W, 46);
+      const tSize = estimateNodeSize(topic.label, 'rounded', TOPIC_W, 48);
       const children = topic.children || [];
       const leafSizes = children.map((childLabel) =>
-        estimateNodeSize(childLabel, 'pill', LEAF_W, 34)
+        estimateNodeSize(childLabel, 'rect', LEAF_W, 38)
       );
       const leavesStackH =
         leafSizes.length > 0
@@ -258,7 +258,7 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
         dashed: false,
       });
 
-      // Position leaf pills vertically centered alongside their parent topic
+      // Position leaf Boxes vertically centered alongside their parent topic Card
       let leafCursorY = snap12(topicCursorY + (tl.bandH - tl.leavesStackH) / 2);
       const leafCount = tl.children.length;
       tl.children.forEach((childLabel, leafIdx) => {
@@ -272,7 +272,7 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
 
         nodes.push({
           id: leafId,
-          shape: 'pill',
+          shape: 'rect',
           x: leafX,
           y: leafY,
           w: lSize.w,
@@ -284,7 +284,7 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
         const topicLeafFromOffset =
           leafCount <= 1
             ? 0.5
-            : Number((0.16 + (leafIdx / (leafCount - 1)) * 0.68).toFixed(3));
+            : Number((0.18 + (leafIdx / (leafCount - 1)) * 0.64).toFixed(3));
 
         edges.push({
           id: `mm-edge-tl-${trackIdx}-${topicIdx}-${leafIdx}`,
@@ -295,9 +295,9 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
           fromOffset: topicLeafFromOffset,
           toOffset: 0.5,
           routeStyle: 'orthogonal',
-          arrowEnd: false,
+          arrowEnd: true,
           arrowStart: false,
-          dashed: true,
+          dashed: false,
         });
 
         leafCursorY += lSize.h + LEAF_GAP_Y;

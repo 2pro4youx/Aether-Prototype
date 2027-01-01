@@ -494,6 +494,30 @@ export interface LibraryItem {
   workspaceId?: string;
 }
 
+export interface IdeFolder {
+  id: string;
+  name: string;
+  parentId: string | null;
+  order: number;
+}
+
+export interface IdeFile {
+  id: string;
+  name: string;
+  folderId: string | null;
+  language: string;
+  content: string;
+  order: number;
+  updatedAt?: string;
+}
+
+export interface IdeProjectData {
+  folders: IdeFolder[];
+  files: IdeFile[];
+  openTabIds?: string[];
+  activeFileId?: string | null;
+}
+
 export interface Workspace {
   id: string;
   name: string;
@@ -507,6 +531,7 @@ export interface Workspace {
   notebooks: OneNoteNotebook[];
   conversations: GeminiConversation[];
   chatMessages?: GeminiChatMessage[];
+  ideProject?: IdeProjectData;
   starred?: boolean;
   isClosed?: boolean;
   lastOpenedAt?: string;

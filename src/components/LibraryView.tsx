@@ -637,7 +637,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           description:
             ws.description ||
             (isIdeOnly
-              ? 'Standalone Aether Liquid Glass VS Code workspace with integrated PTY terminal and live note code sync.'
+              ? 'Standalone Aether Liquid Glass VS Code workspace with integrated PTY terminal, folders, and file import/export.'
               : isOneNoteOnly
               ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
               : 'Synchronized Aether Studio, Aether-Note & Gemini research suite.'),

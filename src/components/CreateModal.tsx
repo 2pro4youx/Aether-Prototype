@@ -213,7 +213,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
       type: 'ide' as const,
       title: 'Open IDE',
       description:
-        'Standalone Aether Liquid Glass VS Code workspace with integrated PTY terminal and live two-way sync to Aether-Note code blocks.',
+        'Standalone Aether Liquid Glass VS Code workspace with folders, drag-and-drop file explorer, import/export, and integrated terminal.',
       icon: Code2,
       badge: 'Standalone',
       gradient: 'from-sky-500/20 to-cyan-500/20',

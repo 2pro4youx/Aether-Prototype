@@ -631,6 +631,9 @@ export function parseAndValidateBackupFile(rawText: string):
       notebooks: Array.isArray(w.notebooks) ? (w.notebooks as Workspace['notebooks']) : [],
       conversations: Array.isArray(w.conversations) ? (w.conversations as Workspace['conversations']) : [],
       chatMessages: Array.isArray(w.chatMessages) ? (w.chatMessages as Workspace['chatMessages']) : [],
+      ...(w.ideProject && typeof w.ideProject === 'object'
+        ? { ideProject: w.ideProject as Workspace['ideProject'] }
+        : {}),
     }));
 
   const rawFolders = Array.isArray(rawData.folders)

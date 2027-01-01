@@ -8275,18 +8275,26 @@ export default function App() {
           : isIdeOnly
           ? `Aether IDE ${count}`
           : `Assorted Workspace ${count}`);
-      const starterBlocks: Workspace['notebooks'][number]['sections'][number]['pages'][number]['blocks'] = isIdeOnly
-        ? [
-            {
-              id: `b-ide-${nowTs}`,
-              type: 'code' as const,
-              language: 'python',
-              content: `# ${resolvedName}\n# Edits here sync live with Aether-Note code blocks across your workspace.\n\ndef main():\n    print("Hello from ${resolvedName}!")\n\nif __name__ == "__main__":\n    main()\n`,
-            },
-          ]
-        : [
-            { id: `b-${nowTs}`, type: 'paragraph', content: '' },
-          ];
+      const starterIdeProject: Workspace['ideProject'] = isIdeOnly
+        ? {
+            folders: [
+              { id: `ide-fld-${nowTs}`, name: 'src', parentId: null, order: 0 },
+            ],
+            files: [
+              {
+                id: `ide-file-${nowTs}`,
+                name: 'main.py',
+                folderId: `ide-fld-${nowTs}`,
+                language: 'python',
+                order: 0,
+                updatedAt: 'Just now',
+                content: `# ${resolvedName}\n\ndef greet(name: str) -> str:\n    return f"Hello from ${resolvedName}, {name}!"\n\nif __name__ == "__main__":\n    print(greet("Aether"))\n`,
+              },
+            ],
+            openTabIds: [`ide-file-${nowTs}`],
+            activeFileId: `ide-file-${nowTs}`,
+          }
+        : undefined;
       const newWs: Workspace = {
         id: newId,
         name: resolvedName,
@@ -8295,7 +8303,7 @@ export default function App() {
           (isOneNoteOnly
             ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
             : isIdeOnly
-            ? 'Standalone Aether Liquid Glass VS Code workspace with integrated PTY terminal and live note code sync.'
+            ? 'Standalone Aether Liquid Glass VS Code workspace with integrated PTY terminal, folders, and file import/export.'
             : 'Synchronized workspace with exclusive Aether Studio sources, Aether-Note canvas, and Gemini AI.'),
         folder: resolvedFolder,
         mode,
@@ -8306,33 +8314,34 @@ export default function App() {
         isClosed: false,
         color: isIdeOnly ? '#38bdf8' : activePalette.primary,
         sources: [],
-        notebooks: [
-          {
-            id: `nb-${nowTs}`,
-            title: isIdeOnly ? 'IDE Synced Files' : 'Notebook 1',
-            description: isOneNoteOnly
-              ? 'Standalone multi-tab notebook'
-              : isIdeOnly
-              ? 'Live code blocks synced with Aether IDE'
-              : 'Dedicated notebook for this workspace',
-            sections: [
+        notebooks: isIdeOnly
+          ? []
+          : [
               {
-                id: `sec-${nowTs}`,
-                title: isIdeOnly ? '01. Workspace' : '01. Notes',
-                color: isIdeOnly ? '#38bdf8' : activePalette.primary,
-                pages: [
+                id: `nb-${nowTs}`,
+                title: 'Notebook 1',
+                description: isOneNoteOnly
+                  ? 'Standalone multi-tab notebook'
+                  : 'Dedicated notebook for this workspace',
+                sections: [
                   {
-                    id: `p-${nowTs}`,
-                    title: isIdeOnly ? 'main' : 'Untitled Page',
-                    updatedAt: 'Just now',
-                    blocks: starterBlocks,
+                    id: `sec-${nowTs}`,
+                    title: '01. Notes',
+                    color: activePalette.primary,
+                    pages: [
+                      {
+                        id: `p-${nowTs}`,
+                        title: 'Untitled Page',
+                        updatedAt: 'Just now',
+                        blocks: [{ id: `b-${nowTs}`, type: 'paragraph', content: '' }],
+                      },
+                    ],
                   },
                 ],
               },
             ],
-          },
-        ],
         conversations: [],
+        ...(starterIdeProject ? { ideProject: starterIdeProject } : {}),
       };
 
       const outgoingId = activeWorkspaceIdRef.current;
@@ -8879,165 +8888,22 @@ export default function App() {
     logAudit('Item Opened', `Accessed library asset "${item.title}"`, 'system');
   };
 
-  const [ideModalState, setIdeModalState] = useState<{
-    isOpen: boolean;
-    blockId?: string | null;
-  }>({ isOpen: false, blockId: null });
-
-  const handleOpenIde = useCallback((blockId?: string | null) => {
-    setIdeModalState({ isOpen: true, blockId: blockId ?? null });
-  }, []);
-
-  useEffect(() => {
-    const onOpenIdeEvent = (evt: Event) => {
-      const detail = (evt as CustomEvent<{ blockId?: string }>).detail;
-      handleOpenIde(detail?.blockId ?? null);
-    };
-    window.addEventListener('aether-open-ide', onOpenIdeEvent);
-    return () => window.removeEventListener('aether-open-ide', onOpenIdeEvent);
-  }, [handleOpenIde]);
-
-  const handleUpdateCodeBlockLive = useCallback(
-    (
-      workspaceId: string,
-      notebookId: string,
-      sectionId: string,
-      pageId: string,
-      blockId: string,
-      patch: { content?: string; language?: string }
-    ) => {
+  const handleUpdateIdeProject = useCallback(
+    (workspaceId: string, nextIdeProject: NonNullable<Workspace['ideProject']>) => {
       markWorkspaceDirty(workspaceId);
       setWorkspaces((prev) =>
-        prev.map((ws) => {
-          if (ws.id !== workspaceId) return ws;
-          return {
-            ...ws,
-            updatedAt: 'Just now',
-            notebooks: (ws.notebooks || []).map((nb) => {
-              if (nb.id !== notebookId) return nb;
-              return {
-                ...nb,
-                sections: nb.sections.map((sec) => {
-                  if (sec.id !== sectionId) return sec;
-                  return {
-                    ...sec,
-                    pages: sec.pages.map((pg) => {
-                      if (pg.id !== pageId) return pg;
-                      return {
-                        ...pg,
-                        blocks: pg.blocks.map((blk) =>
-                          blk.id === blockId ? { ...blk, ...patch } : blk
-                        ),
-                      };
-                    }),
-                  };
-                }),
-              };
-            }),
-          };
-        })
+        prev.map((ws) =>
+          ws.id === workspaceId
+            ? {
+                ...ws,
+                updatedAt: 'Just now',
+                ideProject: nextIdeProject,
+              }
+            : ws
+        )
       );
     },
     [markWorkspaceDirty]
-  );
-
-  const handleCreateCodeBlockLive = useCallback(
-    (
-      workspaceId: string,
-      notebookId: string,
-      sectionId: string,
-      pageId: string,
-      options?: { language?: string; initialContent?: string }
-    ): string => {
-      const newBlockId = `b-ide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      markWorkspaceDirty(workspaceId);
-      setWorkspaces((prev) =>
-        prev.map((ws) => {
-          if (ws.id !== workspaceId) return ws;
-          return {
-            ...ws,
-            updatedAt: 'Just now',
-            notebooks: (ws.notebooks || []).map((nb) => {
-              if (nb.id !== notebookId) return nb;
-              return {
-                ...nb,
-                sections: nb.sections.map((sec) => {
-                  if (sec.id !== sectionId) return sec;
-                  return {
-                    ...sec,
-                    pages: sec.pages.map((pg) => {
-                      if (pg.id !== pageId) return pg;
-                      return {
-                        ...pg,
-                        blocks: [
-                          ...pg.blocks,
-                          {
-                            id: newBlockId,
-                            type: 'code' as const,
-                            language: options?.language || 'python',
-                            content: options?.initialContent ?? '',
-                          },
-                        ],
-                      };
-                    }),
-                  };
-                }),
-              };
-            }),
-          };
-        })
-      );
-      return newBlockId;
-    },
-    [markWorkspaceDirty]
-  );
-
-  const handleJumpToCodeBlockNote = useCallback(
-    (
-      workspaceId: string,
-      notebookId: string,
-      sectionId: string,
-      pageId: string,
-      _blockId: string
-    ) => {
-      const targetWs = workspacesRef.current.find((w) => w.id === workspaceId);
-      if (!targetWs || targetWs.mode === 'ide-only') return;
-
-      setIdeModalState((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
-      patchOneNoteViewMemory(workspaceId, {
-        selectedNotebookId: notebookId,
-        selectedSectionId: sectionId,
-        selectedPageId: pageId,
-      });
-      if (targetWs.mode !== 'onenote-only') {
-        patchWorkspaceViewMemory(workspaceId, { activeSurface: 'onenote' });
-      }
-      scheduleWorkspaceViewMemoryFlush();
-
-      setSurfaceTransitionMode('frost');
-      scheduleWindowBlurCommit(
-        () => {
-          if (targetWs.isClosed) {
-            setWorkspaces((prev) =>
-              prev.map((w) =>
-                w.id === workspaceId ? { ...w, isClosed: false, lastOpenedAt: 'Just now' } : w
-              )
-            );
-          }
-          setActiveWorkspaceId(workspaceId);
-          setActiveTab('notebooklm');
-          setIsGeminiWorkspaceOpen(false);
-          setIsOneNoteOpen(targetWs.mode !== 'onenote-only');
-        },
-        {
-          mode: 'full',
-          nextTab: 'notebooklm',
-          nextStudioSurface: 'onenote',
-          timingPreset: 'workspace-open',
-        }
-      );
-    },
-    [scheduleWindowBlurCommit]
   );
 
   // Creation Studio router
@@ -9052,8 +8918,6 @@ export default function App() {
       const cleanDesc = details?.description?.trim() || undefined;
       if (type === 'ide') {
         handleCreateNewWorkspace(targetFolder, cleanName, cleanDesc, 'ide-only');
-      } else if (type === 'note') {
-        handleOpenIde(null);
       } else if (type === 'onenote') {
         handleCreateNewWorkspace(targetFolder, cleanName, cleanDesc, 'onenote-only');
       } else if (type === 'notebook') {
@@ -9061,7 +8925,7 @@ export default function App() {
       }
       setCreateModalTargetFolder(null);
     },
-    [createModalTargetFolder, handleCreateNewWorkspace, handleOpenIde]
+    [createModalTargetFolder, handleCreateNewWorkspace]
   );
 
   // Export complete local + synced user snapshot (including all IndexedDB PDFs, docs & sources) as an encrypted .aet archive (API keys excluded)
@@ -12454,7 +12318,7 @@ export default function App() {
                   (mode === 'onenote-only'
                     ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
                     : mode === 'ide-only'
-                    ? 'Standalone Aether Liquid Glass VS Code workspace with integrated PTY terminal and live note code sync.'
+                    ? 'Standalone Aether Liquid Glass VS Code workspace with integrated PTY terminal, folders, and file import/export.'
                     : 'Synchronized workspace with exclusive Aether Studio sources, Aether-Note canvas, and Gemini AI.'),
                 folder: targetFolder === 'Starred' ? 'Assorted Workspaces' : targetFolder,
                 mode,
@@ -12465,42 +12329,54 @@ export default function App() {
                 isClosed: false,
                 color: mode === 'ide-only' ? '#38bdf8' : activePalette.primary,
                 sources: [],
-                notebooks: [
-                  {
-                    id: `nb-${nowTs}`,
-                    title: mode === 'ide-only' ? 'IDE Synced Files' : 'Notebook 1',
-                    description:
-                      mode === 'ide-only'
-                        ? 'Live code blocks synced with Aether IDE'
-                        : 'Dedicated notebook for this workspace',
-                    sections: [
-                      {
-                        id: `sec-${nowTs}`,
-                        title: mode === 'ide-only' ? '01. Workspace' : '01. Notes',
-                        color: mode === 'ide-only' ? '#38bdf8' : activePalette.primary,
-                        pages: [
+                notebooks:
+                  mode === 'ide-only'
+                    ? []
+                    : [
+                        {
+                          id: `nb-${nowTs}`,
+                          title: 'Notebook 1',
+                          description: 'Dedicated notebook for this workspace',
+                          sections: [
+                            {
+                              id: `sec-${nowTs}`,
+                              title: '01. Notes',
+                              color: activePalette.primary,
+                              pages: [
+                                {
+                                  id: `p-${nowTs}`,
+                                  title: 'Untitled Page',
+                                  updatedAt: 'Just now',
+                                  blocks: [{ id: `b-${nowTs}`, type: 'paragraph', content: '' }],
+                                },
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                conversations: [],
+                ...(mode === 'ide-only'
+                  ? {
+                      ideProject: {
+                        folders: [
+                          { id: `ide-fld-${nowTs}`, name: 'src', parentId: null, order: 0 },
+                        ],
+                        files: [
                           {
-                            id: `p-${nowTs}`,
-                            title: mode === 'ide-only' ? 'main' : 'Untitled Page',
+                            id: `ide-file-${nowTs}`,
+                            name: 'main.py',
+                            folderId: `ide-fld-${nowTs}`,
+                            language: 'python',
+                            order: 0,
                             updatedAt: 'Just now',
-                            blocks:
-                              mode === 'ide-only'
-                                ? [
-                                    {
-                                      id: `b-ide-${nowTs}`,
-                                      type: 'code' as const,
-                                      language: 'python',
-                                      content: `# ${wsName}\n\ndef main():\n    print("Hello from ${wsName}!")\n\nif __name__ == "__main__":\n    main()\n`,
-                                    },
-                                  ]
-                                : [{ id: `b-${nowTs}`, type: 'paragraph', content: '' }],
+                            content: `# ${wsName}\n\ndef main():\n    print("Hello from ${wsName}!")\n\nif __name__ == "__main__":\n    main()\n`,
                           },
                         ],
+                        openTabIds: [`ide-file-${nowTs}`],
+                        activeFileId: `ide-file-${nowTs}`,
                       },
-                    ],
-                  },
-                ],
-                conversations: [],
+                    }
+                  : {}),
               };
               setWorkspaces((prev) => [newWs, ...prev]);
               logAudit('Workspace Created', `Eclipse created "${wsName}"`, 'system');
@@ -14509,12 +14385,12 @@ export default function App() {
                         standalone={true}
                         isOpen={true}
                         onClose={handleBackToLibraryFromOneNote}
-                        workspaces={workspaces}
-                        activeWorkspaceId={activeWorkspace.id}
+                        workspaceId={activeWorkspace.id}
                         workspaceName={activeWorkspace.name}
-                        onUpdateCodeBlock={handleUpdateCodeBlockLive}
-                        onCreateCodeBlock={handleCreateCodeBlockLive}
-                        onJumpToCodeBlockNote={handleJumpToCodeBlockNote}
+                        ideProject={activeWorkspace.ideProject}
+                        onChangeIdeProject={(nextProj) =>
+                          handleUpdateIdeProject(activeWorkspace.id, nextProj)
+                        }
                         darkMode={darkMode}
                         activePalette={activePalette}
                       />
@@ -14925,25 +14801,7 @@ export default function App() {
         />
       )}
 
-      {/* Aether VS Code IDE Modal with Two-Way Live Sync to Aether-Note Code Blocks */}
-      {ideModalState.isOpen && (
-        <LazySectionBoundary>
-          <Suspense fallback={null}>
-            <AetherIdeModal
-              isOpen={ideModalState.isOpen}
-              onClose={() => setIdeModalState((prev) => ({ ...prev, isOpen: false }))}
-              workspaces={workspaces}
-              activeWorkspaceId={activeWorkspace?.id || activeWorkspaceId}
-              initialBlockId={ideModalState.blockId}
-              onUpdateCodeBlock={handleUpdateCodeBlockLive}
-              onCreateCodeBlock={handleCreateCodeBlockLive}
-              onJumpToCodeBlockNote={handleJumpToCodeBlockNote}
-              darkMode={darkMode}
-              activePalette={activePalette}
-            />
-          </Suspense>
-        </LazySectionBoundary>
-      )}
+      {/* Standalone Aether IDE workspace renders inline when activeWorkspace.mode === 'ide-only' */}
 
       {/* Google Auth & Gemini Key Onboarding Modal triggered by "Launch Aether" */}
       {isAuthModalOpen && (

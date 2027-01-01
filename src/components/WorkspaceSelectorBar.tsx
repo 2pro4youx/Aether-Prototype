@@ -1025,7 +1025,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                             {displayGlimpseWorkspace.mode === 'onenote-only'
                               ? `${displayGlimpseWorkspace.notebooks?.length || 0} Aether-Note Books · ${displayGlimpseWorkspace.notebooks?.[0]?.sections?.length || 0} Sections`
                               : displayGlimpseWorkspace.mode === 'ide-only'
-                              ? `Standalone Aether IDE · ${displayGlimpseWorkspace.notebooks?.reduce((acc, nb) => acc + nb.sections.reduce((sa, s) => sa + s.pages.reduce((pa, p) => pa + p.blocks.filter((b) => b.type === 'code').length, 0), 0), 0) || 0} Synced Code Files`
+                              ? `Standalone Aether IDE · ${displayGlimpseWorkspace.ideProject?.files?.length ?? 1} Files · ${displayGlimpseWorkspace.ideProject?.folders?.length ?? 0} Folders`
                               : `${displayGlimpseWorkspace.sources?.length || 0} Sources · ${displayGlimpseWorkspace.notebooks?.length || 0} Aether-Note Books · ${displayGlimpseWorkspace.conversations?.length || 0} Gemini Dialogs`}
                           </span>
                         </div>
@@ -1041,7 +1041,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                             >
                               <span className="w-2 h-2 rounded-full shrink-0 bg-sky-400" />
                               <span className="truncate max-w-[200px]">
-                                Aether IDE: Live VS Code + PTY
+                                Aether IDE: Standalone Explorer + PTY
                               </span>
                             </div>
                           ) : displayGlimpseWorkspace.mode !== 'onenote-only' && (

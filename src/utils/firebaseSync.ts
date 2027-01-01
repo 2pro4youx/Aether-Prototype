@@ -1004,6 +1004,9 @@ export function serializeWorkspaceForFirestore(uid: string, ws: Workspace) {
     if (typeof ws.updatedAt === 'string' && ws.updatedAt.length > 0) {
       base.updatedAtLabel = clampString(ws.updatedAt, 64);
     }
+    if (ws.ideProject && typeof ws.ideProject === 'object') {
+      base.ideProject = encodeForFirestore(ws.ideProject);
+    }
     return base;
   };
 
@@ -1125,6 +1128,9 @@ export function deserializeWorkspaceFromFirestore(data: Record<string, unknown>)
     notebooks: Array.isArray(decoded.notebooks) ? (decoded.notebooks as Workspace['notebooks']) : [],
     conversations: Array.isArray(decoded.conversations) ? (decoded.conversations as Workspace['conversations']) : [],
     chatMessages: Array.isArray(decoded.chatMessages) ? (decoded.chatMessages as Workspace['chatMessages']) : [],
+    ...(decoded.ideProject && typeof decoded.ideProject === 'object'
+      ? { ideProject: decoded.ideProject as Workspace['ideProject'] }
+      : {}),
   };
 }
 

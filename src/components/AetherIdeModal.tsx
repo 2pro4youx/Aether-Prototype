@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -6,88 +6,76 @@ import {
   Code2,
   Files,
   Search,
-  Plus,
+  FilePlus,
+  FolderPlus,
   ChevronRight,
   ChevronDown,
   FileCode2,
   Terminal,
-  RefreshCw,
+  Folder,
   FolderOpen,
-  Sparkles,
-  Check,
   Maximize2,
   Minimize2,
-  NotebookPen,
   ArrowLeft,
-  ExternalLink,
+  Download,
+  Edit3,
+  Copy,
+  Trash2,
+  CornerUpLeft,
+  Upload,
 } from 'lucide-react';
 import type {
-  Workspace,
-  OneNoteNotebook,
-  OneNoteSection,
-  OneNotePage,
-  NoteBlock,
   ColorPalette,
+  IdeFolder,
+  IdeFile,
+  IdeProjectData,
 } from '../types';
 import { CodeEditor } from '../utils/codeHighlighter';
 import { getLanguageTheme } from '../utils/languageThemes';
-import { getActiveOneNoteContext } from '../utils/onenoteNoteWriter';
 
 export interface AetherIdeModalProps {
   isOpen: boolean;
   onClose: () => void;
-  workspaces: Workspace[];
-  activeWorkspaceId?: string;
-  initialBlockId?: string | null;
-  onUpdateCodeBlock: (
-    workspaceId: string,
-    notebookId: string,
-    sectionId: string,
-    pageId: string,
-    blockId: string,
-    patch: { content?: string; language?: string }
-  ) => void;
-  onCreateCodeBlock?: (
-    workspaceId: string,
-    notebookId: string,
-    sectionId: string,
-    pageId: string,
-    options?: { language?: string; initialContent?: string }
-  ) => string | void;
+  workspaceId?: string;
+  workspaceName?: string;
+  ideProject?: IdeProjectData;
+  onChangeIdeProject?: (next: IdeProjectData) => void;
   darkMode: boolean;
   activePalette: ColorPalette;
   standalone?: boolean;
-  workspaceName?: string;
-  onJumpToCodeBlockNote?: (
-    workspaceId: string,
-    notebookId: string,
-    sectionId: string,
-    pageId: string,
-    blockId: string
-  ) => void;
 }
 
-interface IndexedCodeFile {
-  blockId: string;
-  workspaceId: string;
-  workspaceName: string;
-  notebookId: string;
-  notebookTitle: string;
-  sectionId: string;
-  sectionTitle: string;
-  pageId: string;
-  pageTitle: string;
-  language: string;
-  content: string;
-  fileName: string;
-  blockOrdinal: number;
-}
+const EXT_TO_LANG: Record<string, string> = {
+  py: 'python',
+  pyw: 'python',
+  js: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  jsx: 'javascript',
+  ts: 'typescript',
+  mts: 'typescript',
+  tsx: 'typescript',
+  cpp: 'cpp',
+  cc: 'cpp',
+  cxx: 'cpp',
+  hpp: 'cpp',
+  hh: 'cpp',
+  c: 'c',
+  h: 'c',
+  rs: 'rust',
+  go: 'go',
+  sh: 'bash',
+  bash: 'bash',
+  zsh: 'bash',
+  sql: 'sql',
+  json: 'json',
+  html: 'html',
+  htm: 'html',
+  css: 'css',
+  scss: 'css',
+};
 
-const SCRATCHPAD_ID = '__aether_ide_scratchpad__';
-const SCRATCHPAD_CONTENT_KEY = 'aether_ide_scratchpad_v1';
-const SCRATCHPAD_LANG_KEY = 'aether_ide_scratchpad_lang_v1';
-
-const LANG_EXTENSIONS: Record<string, string> = {
+const LANG_TO_EXT: Record<string, string> = {
   python: 'py',
   javascript: 'js',
   typescript: 'ts',
@@ -102,176 +90,188 @@ const LANG_EXTENSIONS: Record<string, string> = {
   css: 'css',
 };
 
-function getExtForLang(lang: string): string {
-  const norm = String(lang || 'python').trim().toLowerCase();
-  return LANG_EXTENSIONS[norm] || 'txt';
+function inferLangFromFilename(name: string, fallback = 'python'): string {
+  const parts = name.trim().toLowerCase().split('.');
+  if (parts.length > 1) {
+    const ext = parts[parts.length - 1];
+    if (EXT_TO_LANG[ext]) return EXT_TO_LANG[ext];
+  }
+  return fallback;
 }
 
-function buildFileName(pageTitle: string, language: string, ordinal: number, totalOnPage: number): string {
-  const slug = String(pageTitle || 'untitled')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 26) || 'note';
-  const ext = getExtForLang(language);
-  return totalOnPage > 1 ? `${slug}_${ordinal}.${ext}` : `${slug}.${ext}`;
+function getExtForLang(lang: string): string {
+  return LANG_TO_EXT[String(lang || 'python').trim().toLowerCase()] || 'txt';
 }
+
+function buildDefaultProject(label = 'Aether IDE'): IdeProjectData {
+  const now = Date.now();
+  const folderId = `ide-fld-${now}`;
+  const fileId = `ide-file-${now}`;
+  return {
+    folders: [
+      { id: folderId, name: 'src', parentId: null, order: 0 },
+    ],
+    files: [
+      {
+        id: fileId,
+        name: 'main.py',
+        folderId,
+        language: 'python',
+        order: 0,
+        updatedAt: 'Just now',
+        content: `# ${label}\n\ndef greet(name: str) -> str:\n    return f"Hello from ${label}, {name}!"\n\nif __name__ == "__main__":\n    print(greet("Developer"))\n`,
+      },
+    ],
+    openTabIds: [fileId],
+    activeFileId: fileId,
+  };
+}
+
+function normalizeProject(raw?: IdeProjectData, label = 'Aether IDE'): IdeProjectData {
+  if (!raw || !Array.isArray(raw.files) || !Array.isArray(raw.folders)) {
+    return buildDefaultProject(label);
+  }
+  const folders = raw.folders.map((f, i) => ({
+    ...f,
+    parentId: f.parentId || null,
+    order: typeof f.order === 'number' ? f.order : i,
+  }));
+  const files = raw.files.map((f, i) => ({
+    ...f,
+    folderId: f.folderId || null,
+    order: typeof f.order === 'number' ? f.order : i,
+  }));
+  return {
+    folders,
+    files,
+    openTabIds: Array.isArray(raw.openTabIds) ? raw.openTabIds : files[0] ? [files[0].id] : [],
+    activeFileId:
+      raw.activeFileId && files.some((f) => f.id === raw.activeFileId)
+        ? raw.activeFileId
+        : files[0]?.id || null,
+  };
+}
+
+type DragPayload =
+  | { kind: 'file'; id: string }
+  | { kind: 'folder'; id: string };
+
+type DropTarget = {
+  kind: 'file' | 'folder' | 'root';
+  id: string | null;
+  pos: 'before' | 'inside' | 'after';
+};
+
+type ContextMenuState =
+  | { kind: 'file'; id: string; x: number; y: number }
+  | { kind: 'folder'; id: string; x: number; y: number }
+  | null;
 
 export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
   isOpen,
   onClose,
-  workspaces,
-  activeWorkspaceId,
-  initialBlockId,
-  onUpdateCodeBlock,
-  onCreateCodeBlock,
+  workspaceId = 'standalone-ide',
+  workspaceName = 'Aether IDE',
+  ideProject,
+  onChangeIdeProject,
   darkMode,
   activePalette,
   standalone = false,
-  workspaceName,
-  onJumpToCodeBlockNote,
 }) => {
-  const lastWorkspaceIdRef = React.useRef<string | undefined>(activeWorkspaceId);
+  const storageKey = `aether_ide_local_proj_${workspaceId}`;
+
+  const [localProject, setLocalProject] = useState<IdeProjectData>(() => {
+    if (ideProject) return normalizeProject(ideProject, workspaceName);
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved) return normalizeProject(JSON.parse(saved), workspaceName);
+    } catch {
+      // ignore storage errors
+    }
+    return buildDefaultProject(workspaceName);
+  });
+
+  const project = useMemo(
+    () => (ideProject ? normalizeProject(ideProject, workspaceName) : localProject),
+    [ideProject, localProject, workspaceName]
+  );
+
+  const projectRef = useRef(project);
+  projectRef.current = project;
+
+  const commitProject = useCallback(
+    (updater: IdeProjectData | ((prev: IdeProjectData) => IdeProjectData)) => {
+      const next =
+        typeof updater === 'function' ? updater(projectRef.current) : updater;
+      if (onChangeIdeProject) {
+        onChangeIdeProject(next);
+      } else {
+        setLocalProject(next);
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [onChangeIdeProject, storageKey]
+  );
+
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
   const [searchVisible, setSearchVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Record<string, boolean>>({});
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [renamingItem, setRenamingItem] = useState<{
+    kind: 'file' | 'folder';
+    id: string;
+    value: string;
+  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
+  const [dragItem, setDragItem] = useState<DragPayload | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  const [externalFileDropOver, setExternalFileDropOver] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [scratchContent, setScratchContent] = useState<string>(() => {
-    try {
-      return (
-        localStorage.getItem(SCRATCHPAD_CONTENT_KEY) ??
-        '# Aether VS Code Scratchpad\n# Create a "+ New Synced File" to sync directly with an Aether-Note code block.\n\ndef greet(name: str) -> str:\n    return f"Hello from Aether IDE, {name}!"\n\nprint(greet("Developer"))\n'
-      );
-    } catch {
-      return '';
+  // Maintain active & open tab state inside UI if not explicitly provided
+  const openTabIds = useMemo(() => {
+    const existing = new Set(project.files.map((f) => f.id));
+    const valid = (project.openTabIds || []).filter((id) => existing.has(id));
+    if (valid.length > 0) return valid;
+    return project.files[0] ? [project.files[0].id] : [];
+  }, [project.files, project.openTabIds]);
+
+  const activeFileId = useMemo(() => {
+    if (project.activeFileId && project.files.some((f) => f.id === project.activeFileId)) {
+      return project.activeFileId;
     }
-  });
-  const [scratchLang, setScratchLang] = useState<string>(() => {
-    try {
-      return localStorage.getItem(SCRATCHPAD_LANG_KEY) || 'python';
-    } catch {
-      return 'python';
-    }
-  });
+    return openTabIds[0] || project.files[0]?.id || null;
+  }, [project.activeFileId, project.files, openTabIds]);
 
-  // Live index of ALL code blocks across all Aether-Note workspaces -> instant two-way reflection
-  const indexedFiles = useMemo<IndexedCodeFile[]>(() => {
-    const out: IndexedCodeFile[] = [];
-    for (const ws of workspaces) {
-      for (const nb of ws.notebooks || []) {
-        for (const sec of nb.sections || []) {
-          for (const page of sec.pages || []) {
-            const codeBlocks = (page.blocks || []).filter((b: NoteBlock) => b.type === 'code');
-            codeBlocks.forEach((blk: NoteBlock, idx: number) => {
-              const lang = blk.language || 'python';
-              out.push({
-                blockId: blk.id,
-                workspaceId: ws.id,
-                workspaceName: ws.name || 'Workspace',
-                notebookId: nb.id,
-                notebookTitle: nb.title || 'Notebook',
-                sectionId: sec.id,
-                sectionTitle: sec.title || 'Section',
-                pageId: page.id,
-                pageTitle: page.title || 'Untitled Page',
-                language: lang,
-                content: blk.content || '',
-                fileName: buildFileName(page.title || 'note', lang, idx + 1, codeBlocks.length),
-                blockOrdinal: idx + 1,
-              });
-            });
-          }
-        }
-      }
-    }
-    return out;
-  }, [workspaces]);
+  const activeFile = useMemo(
+    () => (activeFileId ? project.files.find((f) => f.id === activeFileId) || null : null),
+    [project.files, activeFileId]
+  );
 
-  const filesById = useMemo(() => {
-    const map = new Map<string, IndexedCodeFile>();
-    for (const f of indexedFiles) {
-      map.set(f.blockId, f);
-    }
-    return map;
-  }, [indexedFiles]);
-
-  const [openTabIds, setOpenTabIds] = useState<string[]>([SCRATCHPAD_ID]);
-  const [activeTabId, setActiveTabId] = useState<string>(SCRATCHPAD_ID);
-  const [justSyncedBadge, setJustSyncedBadge] = useState(false);
-
-  // Determine preferred default target when opened, when activeWorkspaceId switches, or when initialBlockId changes
+  // Close context menu on global pointer down or Escape
   useEffect(() => {
-    if (!isOpen && !standalone) return;
-    if (initialBlockId && filesById.has(initialBlockId)) {
-      setOpenTabIds((prev) => (prev.includes(initialBlockId) ? prev : [initialBlockId, ...prev]));
-      setActiveTabId(initialBlockId);
-      lastWorkspaceIdRef.current = activeWorkspaceId;
-      return;
-    }
+    if (!contextMenu) return;
+    const closeMenu = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    window.addEventListener('pointerdown', closeMenu);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', closeMenu);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu]);
 
-    const wsChanged = lastWorkspaceIdRef.current !== activeWorkspaceId;
-    if (wsChanged) {
-      lastWorkspaceIdRef.current = activeWorkspaceId;
-      const nextWsFiles = indexedFiles.filter((f) => f.workspaceId === activeWorkspaceId);
-      if (nextWsFiles.length > 0) {
-        const first = nextWsFiles[0];
-        setOpenTabIds((prev) => (prev.includes(first.blockId) ? prev : [first.blockId, ...prev]));
-        setActiveTabId(first.blockId);
-        return;
-      }
-    }
-
-    // If current active tab no longer exists or is still initial scratchpad while workspace has code blocks
-    const hasValidActive =
-      activeTabId === SCRATCHPAD_ID ? false : filesById.has(activeTabId);
-    if (!hasValidActive) {
-      const activeWsFiles = indexedFiles.filter((f) => f.workspaceId === activeWorkspaceId);
-      const preferred = activeWsFiles[0] || indexedFiles[0];
-      if (preferred) {
-        setOpenTabIds((prev) =>
-          prev.includes(preferred.blockId) ? prev : [preferred.blockId, ...prev]
-        );
-        setActiveTabId(preferred.blockId);
-      } else {
-        setOpenTabIds((prev) => (prev.includes(SCRATCHPAD_ID) ? prev : [SCRATCHPAD_ID]));
-        setActiveTabId(SCRATCHPAD_ID);
-      }
-    }
-  }, [isOpen, standalone, initialBlockId, activeWorkspaceId, indexedFiles, filesById, activeTabId]);
-
-  // Prune any closed/deleted code blocks from openTabIds cleanly
-  useEffect(() => {
-    setOpenTabIds((prev) => {
-      const filtered = prev.filter((id) => id === SCRATCHPAD_ID || filesById.has(id));
-      return filtered.length > 0 ? filtered : [SCRATCHPAD_ID];
-    });
-    if (activeTabId !== SCRATCHPAD_ID && !filesById.has(activeTabId)) {
-      setActiveTabId(indexedFiles[0]?.blockId || SCRATCHPAD_ID);
-    }
-  }, [filesById, activeTabId, indexedFiles]);
-
-  // Persist scratchpad to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(SCRATCHPAD_CONTENT_KEY, scratchContent);
-    } catch {
-      // ignore storage errors
-    }
-  }, [scratchContent]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(SCRATCHPAD_LANG_KEY, scratchLang);
-    } catch {
-      // ignore storage errors
-    }
-  }, [scratchLang]);
-
-  // Keyboard shortcut Ctrl/Cmd + B to toggle Explorer, Escape to exit fullscreen/close
+  // Ctrl+B sidebar toggle & Escape fullscreen close
   useEffect(() => {
     if (!isOpen && !standalone) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -279,677 +279,1612 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
         e.preventDefault();
         setSidebarOpen((v) => !v);
       }
-      if (e.key === 'Escape' && !standalone) {
-        if (isFullscreen) {
-          setIsFullscreen(false);
-        }
+      if (e.key === 'Escape' && isFullscreen && !standalone) {
+        setIsFullscreen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, standalone, isFullscreen]);
 
-  const activeFile = activeTabId !== SCRATCHPAD_ID ? filesById.get(activeTabId) || null : null;
-
-  const filteredTree = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = q
-      ? indexedFiles.filter(
-          (f) =>
-            f.fileName.toLowerCase().includes(q) ||
-            f.pageTitle.toLowerCase().includes(q) ||
-            f.workspaceName.toLowerCase().includes(q) ||
-            f.language.toLowerCase().includes(q) ||
-            f.content.toLowerCase().includes(q)
-        )
-      : indexedFiles;
-
-    const byWorkspace = new Map<string, { id: string; name: string; files: IndexedCodeFile[] }>();
-    for (const file of list) {
-      let bucket = byWorkspace.get(file.workspaceId);
-      if (!bucket) {
-        bucket = { id: file.workspaceId, name: file.workspaceName, files: [] };
-        byWorkspace.set(file.workspaceId, bucket);
-      }
-      bucket.files.push(file);
-    }
-
-    // Prioritize activeWorkspace first
-    return Array.from(byWorkspace.values()).sort((a, b) => {
-      if (a.id === activeWorkspaceId) return -1;
-      if (b.id === activeWorkspaceId) return 1;
-      return a.name.localeCompare(b.name);
-    });
-  }, [indexedFiles, searchQuery, activeWorkspaceId]);
-
-  const handleSelectFile = useCallback((id: string) => {
-    setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-    setActiveTabId(id);
-  }, []);
+  const handleSelectFile = useCallback(
+    (fileId: string) => {
+      commitProject((prev) => {
+        const tabs = prev.openTabIds || [];
+        return {
+          ...prev,
+          openTabIds: tabs.includes(fileId) ? tabs : [...tabs, fileId],
+          activeFileId: fileId,
+        };
+      });
+    },
+    [commitProject]
+  );
 
   const handleCloseTab = useCallback(
-    (e: React.MouseEvent, id: string) => {
+    (e: React.MouseEvent, fileId: string) => {
       e.stopPropagation();
-      setOpenTabIds((prev) => {
-        const next = prev.filter((t) => t !== id);
-        if (next.length === 0) {
-          setActiveTabId(SCRATCHPAD_ID);
-          return [SCRATCHPAD_ID];
+      commitProject((prev) => {
+        const curTabs = prev.openTabIds || [];
+        const nextTabs = curTabs.filter((id) => id !== fileId);
+        let nextActive = prev.activeFileId;
+        if (nextActive === fileId) {
+          const closedIdx = curTabs.indexOf(fileId);
+          nextActive = nextTabs[Math.min(closedIdx, nextTabs.length - 1)] || nextTabs[0] || null;
         }
-        if (activeTabId === id) {
-          const closedIdx = prev.indexOf(id);
-          const fallbackId = next[Math.min(closedIdx, next.length - 1)] || next[0];
-          setActiveTabId(fallbackId);
-        }
-        return next;
+        return {
+          ...prev,
+          openTabIds: nextTabs,
+          activeFileId: nextActive,
+        };
       });
     },
-    [activeTabId]
+    [commitProject]
   );
 
-  const handleCreateSyncedCodeFile = useCallback(
-    (promoteScratchpad = false) => {
-      if (!onCreateCodeBlock) return;
-      const targetWs =
-        workspaces.find((w) => w.id === activeWorkspaceId) ||
-        workspaces.find((w) => (w.notebooks || []).length > 0) ||
-        workspaces[0];
-      if (!targetWs) return;
+  const makeUniqueName = useCallback(
+    (desired: string, existingNames: string[]): string => {
+      const lowerSet = new Set(existingNames.map((n) => n.toLowerCase()));
+      if (!lowerSet.has(desired.toLowerCase())) return desired;
+      const dotIdx = desired.lastIndexOf('.');
+      const stem = dotIdx > 0 ? desired.slice(0, dotIdx) : desired;
+      const ext = dotIdx > 0 ? desired.slice(dotIdx) : '';
+      let counter = 2;
+      while (lowerSet.has(`${stem}_${counter}${ext}`.toLowerCase())) {
+        counter += 1;
+      }
+      return `${stem}_${counter}${ext}`;
+    },
+    []
+  );
 
-      const notebooks = targetWs.notebooks || [];
-      if (notebooks.length === 0) return;
+  const handleCreateFile = useCallback(
+    (targetFolderId: string | null = selectedFolderId) => {
+      const now = Date.now();
+      const newId = `ide-file-${now}-${Math.random().toString(36).slice(2, 5)}`;
+      const siblingNames = projectRef.current.files
+        .filter((f) => (f.folderId || null) === (targetFolderId || null))
+        .map((f) => f.name);
+      const uniqueName = makeUniqueName('untitled.py', siblingNames);
+      const siblingOrders = projectRef.current.files
+        .filter((f) => (f.folderId || null) === (targetFolderId || null))
+        .map((f) => f.order);
+      const nextOrder = siblingOrders.length > 0 ? Math.max(...siblingOrders) + 1 : 0;
 
-      const memCtx = getActiveOneNoteContext(targetWs.id);
-      const nb = notebooks.find((n: OneNoteNotebook) => n.id === memCtx?.notebookId) || notebooks[0];
-      const sec = nb?.sections.find((s: OneNoteSection) => s.id === memCtx?.sectionId) || nb?.sections[0];
-      const page = sec?.pages.find((p: OneNotePage) => p.id === memCtx?.pageId) || sec?.pages[0];
-      if (!nb || !sec || !page) return;
+      const newFile: IdeFile = {
+        id: newId,
+        name: uniqueName,
+        folderId: targetFolderId || null,
+        language: inferLangFromFilename(uniqueName),
+        content: `# ${uniqueName}\n\ndef main():\n    pass\n\nif __name__ == "__main__":\n    main()\n`,
+        order: nextOrder,
+        updatedAt: 'Just now',
+      };
 
-      const initialLang = promoteScratchpad ? scratchLang : 'python';
-      const initialContent = promoteScratchpad
-        ? scratchContent
-        : `# ${page.title || 'Code Block'}\n\ndef main():\n    print("Synced with Aether-Note!")\n\nif __name__ == "__main__":\n    main()\n`;
+      if (targetFolderId) {
+        setCollapsedFolders((prev) => ({ ...prev, [targetFolderId]: false }));
+      }
+      setSidebarOpen(true);
 
-      const createdBlockId = onCreateCodeBlock(targetWs.id, nb.id, sec.id, page.id, {
-        language: initialLang,
-        initialContent,
+      commitProject((prev) => ({
+        ...prev,
+        files: [...prev.files, newFile],
+        openTabIds: [...(prev.openTabIds || []), newId],
+        activeFileId: newId,
+      }));
+      setRenamingItem({ kind: 'file', id: newId, value: uniqueName });
+    },
+    [selectedFolderId, makeUniqueName, commitProject]
+  );
+
+  const handleCreateFolder = useCallback(
+    (parentFolderId: string | null = selectedFolderId) => {
+      const now = Date.now();
+      const newId = `ide-fld-${now}-${Math.random().toString(36).slice(2, 5)}`;
+      const siblingNames = projectRef.current.folders
+        .filter((f) => (f.parentId || null) === (parentFolderId || null))
+        .map((f) => f.name);
+      const uniqueName = makeUniqueName('new_folder', siblingNames);
+      const siblingOrders = projectRef.current.folders
+        .filter((f) => (f.parentId || null) === (parentFolderId || null))
+        .map((f) => f.order);
+      const nextOrder = siblingOrders.length > 0 ? Math.max(...siblingOrders) + 1 : 0;
+
+      const newFolder: IdeFolder = {
+        id: newId,
+        name: uniqueName,
+        parentId: parentFolderId || null,
+        order: nextOrder,
+      };
+
+      if (parentFolderId) {
+        setCollapsedFolders((prev) => ({ ...prev, [parentFolderId]: false }));
+      }
+      setSidebarOpen(true);
+      setSelectedFolderId(newId);
+
+      commitProject((prev) => ({
+        ...prev,
+        folders: [...prev.folders, newFolder],
+      }));
+      setRenamingItem({ kind: 'folder', id: newId, value: uniqueName });
+    },
+    [selectedFolderId, makeUniqueName, commitProject]
+  );
+
+  const handleCommitRename = useCallback(() => {
+    if (!renamingItem) return;
+    const trimmed = renamingItem.value.trim();
+    const current = renamingItem;
+    setRenamingItem(null);
+    if (!trimmed) return;
+
+    commitProject((prev) => {
+      if (current.kind === 'file') {
+        const target = prev.files.find((f) => f.id === current.id);
+        if (!target) return prev;
+        const siblingNames = prev.files
+          .filter(
+            (f) => f.id !== current.id && (f.folderId || null) === (target.folderId || null)
+          )
+          .map((f) => f.name);
+        const finalName = makeUniqueName(trimmed, siblingNames);
+        const nextLang = inferLangFromFilename(finalName, target.language);
+        return {
+          ...prev,
+          files: prev.files.map((f) =>
+            f.id === current.id
+              ? { ...f, name: finalName, language: nextLang, updatedAt: 'Just now' }
+              : f
+          ),
+        };
+      }
+      const targetFolder = prev.folders.find((f) => f.id === current.id);
+      if (!targetFolder) return prev;
+      const siblingNames = prev.folders
+        .filter(
+          (f) => f.id !== current.id && (f.parentId || null) === (targetFolder.parentId || null)
+        )
+        .map((f) => f.name);
+      const finalName = makeUniqueName(trimmed, siblingNames);
+      return {
+        ...prev,
+        folders: prev.folders.map((f) =>
+          f.id === current.id ? { ...f, name: finalName } : f
+        ),
+      };
+    });
+  }, [renamingItem, makeUniqueName, commitProject]);
+
+  const handleDownloadFile = useCallback((file: IdeFile) => {
+    if (typeof document === 'undefined') return;
+    const blob = new Blob([file.content || ''], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name || `script.${getExtForLang(file.language)}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, []);
+
+  const handleDuplicateFile = useCallback(
+    (file: IdeFile) => {
+      const now = Date.now();
+      const newId = `ide-file-${now}-${Math.random().toString(36).slice(2, 5)}`;
+      const siblingNames = projectRef.current.files
+        .filter((f) => (f.folderId || null) === (file.folderId || null))
+        .map((f) => f.name);
+      const dotIdx = file.name.lastIndexOf('.');
+      const stem = dotIdx > 0 ? file.name.slice(0, dotIdx) : file.name;
+      const ext = dotIdx > 0 ? file.name.slice(dotIdx) : '';
+      const copyName = makeUniqueName(`${stem}_copy${ext}`, siblingNames);
+
+      const copyFile: IdeFile = {
+        ...file,
+        id: newId,
+        name: copyName,
+        order: file.order + 0.5,
+        updatedAt: 'Just now',
+      };
+
+      commitProject((prev) => {
+        const nextFiles = [...prev.files, copyFile].sort((a, b) => a.order - b.order);
+        return {
+          ...prev,
+          files: nextFiles.map((f, i) => ({ ...f, order: i })),
+          openTabIds: [...(prev.openTabIds || []), newId],
+          activeFileId: newId,
+        };
       });
+    },
+    [makeUniqueName, commitProject]
+  );
 
-      if (typeof createdBlockId === 'string' && createdBlockId) {
-        setOpenTabIds((prev) => (prev.includes(createdBlockId) ? prev : [...prev, createdBlockId]));
-        setActiveTabId(createdBlockId);
-        setJustSyncedBadge(true);
-        setTimeout(() => setJustSyncedBadge(false), 1800);
+  const collectDescendantFolderIds = useCallback(
+    (rootId: string, folders: IdeFolder[]): Set<string> => {
+      const result = new Set<string>([rootId]);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const f of folders) {
+          if (f.parentId && result.has(f.parentId) && !result.has(f.id)) {
+            result.add(f.id);
+            added = true;
+          }
+        }
+      }
+      return result;
+    },
+    []
+  );
+
+  const handleDeleteFile = useCallback(
+    (fileId: string) => {
+      commitProject((prev) => {
+        const remainingFiles = prev.files.filter((f) => f.id !== fileId);
+        const nextTabs = (prev.openTabIds || []).filter((id) => id !== fileId);
+        const nextActive =
+          prev.activeFileId === fileId
+            ? nextTabs[0] || remainingFiles[0]?.id || null
+            : prev.activeFileId;
+        return {
+          ...prev,
+          files: remainingFiles,
+          openTabIds: nextTabs.length > 0 ? nextTabs : remainingFiles[0] ? [remainingFiles[0].id] : [],
+          activeFileId: nextActive,
+        };
+      });
+    },
+    [commitProject]
+  );
+
+  const handleDeleteFolder = useCallback(
+    (folderId: string) => {
+      commitProject((prev) => {
+        const removeFolderIds = collectDescendantFolderIds(folderId, prev.folders);
+        const removedFileIds = new Set(
+          prev.files
+            .filter((f) => f.folderId && removeFolderIds.has(f.folderId))
+            .map((f) => f.id)
+        );
+        const remainingFiles = prev.files.filter((f) => !removedFileIds.has(f.id));
+        const remainingFolders = prev.folders.filter((f) => !removeFolderIds.has(f.id));
+        const nextTabs = (prev.openTabIds || []).filter((id) => !removedFileIds.has(id));
+        const nextActive =
+          prev.activeFileId && removedFileIds.has(prev.activeFileId)
+            ? nextTabs[0] || remainingFiles[0]?.id || null
+            : prev.activeFileId;
+        return {
+          ...prev,
+          folders: remainingFolders,
+          files: remainingFiles,
+          openTabIds: nextTabs.length > 0 ? nextTabs : remainingFiles[0] ? [remainingFiles[0].id] : [],
+          activeFileId: nextActive,
+        };
+      });
+      if (selectedFolderId === folderId) {
+        setSelectedFolderId(null);
       }
     },
-    [onCreateCodeBlock, workspaces, activeWorkspaceId, scratchLang, scratchContent]
+    [collectDescendantFolderIds, commitProject, selectedFolderId]
   );
 
-  const activeContent = activeFile ? activeFile.content : scratchContent;
-  const activeLanguage = activeFile ? activeFile.language : scratchLang;
-  const activeTheme = getLanguageTheme(activeLanguage);
-  const activeLineCount = Math.max(1, (activeContent || '').split('\n').length);
+  // Import dropped / uploaded external files into target folder
+  const handleImportExternalFiles = useCallback(
+    async (fileList: FileList | File[], targetFolderId: string | null) => {
+      const filesArr = Array.from(fileList);
+      if (filesArr.length === 0) return;
+
+      const imported: IdeFile[] = [];
+      const existingNames = projectRef.current.files
+        .filter((f) => (f.folderId || null) === (targetFolderId || null))
+        .map((f) => f.name);
+      const siblingOrders = projectRef.current.files
+        .filter((f) => (f.folderId || null) === (targetFolderId || null))
+        .map((f) => f.order);
+      let nextOrder = siblingOrders.length > 0 ? Math.max(...siblingOrders) + 1 : 0;
+
+      for (const rawFile of filesArr) {
+        if (rawFile.size > 2_000_000) continue; // skip huge binaries safely
+        try {
+          const text = await rawFile.text();
+          const finalName = makeUniqueName(rawFile.name || 'imported.txt', existingNames);
+          existingNames.push(finalName);
+          imported.push({
+            id: `ide-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: finalName,
+            folderId: targetFolderId || null,
+            language: inferLangFromFilename(finalName),
+            content: text,
+            order: nextOrder++,
+            updatedAt: 'Imported just now',
+          });
+        } catch {
+          // ignore unreadable files
+        }
+      }
+
+      if (imported.length === 0) return;
+      if (targetFolderId) {
+        setCollapsedFolders((prev) => ({ ...prev, [targetFolderId]: false }));
+      }
+
+      commitProject((prev) => ({
+        ...prev,
+        files: [...prev.files, ...imported],
+        openTabIds: [...(prev.openTabIds || []), imported[0].id],
+        activeFileId: imported[0].id,
+      }));
+    },
+    [makeUniqueName, commitProject]
+  );
+
+  // Move / Rearrange dragged internal file or folder cleanly
+  const handleApplyInternalDrop = useCallback(
+    (payload: DragPayload, target: DropTarget) => {
+      commitProject((prev) => {
+        if (payload.kind === 'folder') {
+          const dragged = prev.folders.find((f) => f.id === payload.id);
+          if (!dragged) return prev;
+
+          const descendants = collectDescendantFolderIds(dragged.id, prev.folders);
+
+          let destParentId: string | null = dragged.parentId || null;
+          let targetIndexInSiblings = -1;
+
+          if (target.kind === 'root') {
+            destParentId = null;
+          } else if (target.kind === 'folder') {
+            if (!target.id || descendants.has(target.id)) return prev;
+            if (target.pos === 'inside') {
+              destParentId = target.id;
+            } else {
+              const targetFolder = prev.folders.find((f) => f.id === target.id);
+              if (!targetFolder) return prev;
+              destParentId = targetFolder.parentId || null;
+            }
+          } else if (target.kind === 'file') {
+            const targetFile = prev.files.find((f) => f.id === target.id);
+            if (!targetFile) return prev;
+            if (targetFile.folderId && descendants.has(targetFile.folderId)) return prev;
+            destParentId = targetFile.folderId || null;
+          }
+
+          const remaining = prev.folders.filter((f) => f.id !== dragged.id);
+          const siblings = remaining
+            .filter((f) => (f.parentId || null) === destParentId)
+            .sort((a, b) => a.order - b.order);
+
+          if (target.kind === 'folder' && target.id && target.pos !== 'inside') {
+            const idx = siblings.findIndex((s) => s.id === target.id);
+            if (idx !== -1) {
+              targetIndexInSiblings = target.pos === 'before' ? idx : idx + 1;
+            }
+          }
+
+          const updatedDragged: IdeFolder = { ...dragged, parentId: destParentId };
+          if (targetIndexInSiblings >= 0) {
+            siblings.splice(targetIndexInSiblings, 0, updatedDragged);
+          } else {
+            siblings.push(updatedDragged);
+          }
+
+          const reindexedSiblings = siblings.map((s, idx) => ({ ...s, order: idx }));
+          const siblingMap = new Map(reindexedSiblings.map((s) => [s.id, s]));
+          const others = remaining.filter((f) => (f.parentId || null) !== destParentId);
+
+          if (destParentId) {
+            setCollapsedFolders((c) => ({ ...c, [destParentId as string]: false }));
+          }
+
+          return {
+            ...prev,
+            folders: [...others, ...Array.from(siblingMap.values())],
+          };
+        }
+
+        // Moving a file
+        const dragged = prev.files.find((f) => f.id === payload.id);
+        if (!dragged) return prev;
+
+        let destFolderId: string | null = dragged.folderId || null;
+        let targetFileAnchorId: string | null = null;
+        let anchorPos: 'before' | 'after' = 'after';
+
+        if (target.kind === 'root') {
+          destFolderId = null;
+        } else if (target.kind === 'folder' && target.id) {
+          if (target.pos === 'inside') {
+            destFolderId = target.id;
+          } else {
+            const targetFolder = prev.folders.find((f) => f.id === target.id);
+            destFolderId = targetFolder ? targetFolder.parentId || null : null;
+          }
+        } else if (target.kind === 'file' && target.id) {
+          if (target.id === dragged.id) return prev;
+          const targetFile = prev.files.find((f) => f.id === target.id);
+          if (!targetFile) return prev;
+          destFolderId = targetFile.folderId || null;
+          targetFileAnchorId = targetFile.id;
+          anchorPos = target.pos === 'before' ? 'before' : 'after';
+        }
+
+        const remaining = prev.files.filter((f) => f.id !== dragged.id);
+        const siblings = remaining
+          .filter((f) => (f.folderId || null) === destFolderId)
+          .sort((a, b) => a.order - b.order);
+
+        const updatedDragged: IdeFile = { ...dragged, folderId: destFolderId };
+        if (targetFileAnchorId) {
+          const idx = siblings.findIndex((f) => f.id === targetFileAnchorId);
+          if (idx !== -1) {
+            siblings.splice(anchorPos === 'before' ? idx : idx + 1, 0, updatedDragged);
+          } else {
+            siblings.push(updatedDragged);
+          }
+        } else {
+          siblings.push(updatedDragged);
+        }
+
+        const reindexedSiblings = siblings.map((f, idx) => ({ ...f, order: idx }));
+        const others = remaining.filter((f) => (f.folderId || null) !== destFolderId);
+
+        if (destFolderId) {
+          setCollapsedFolders((c) => ({ ...c, [destFolderId as string]: false }));
+        }
+
+        return {
+          ...prev,
+          files: [...others, ...reindexedSiblings],
+        };
+      });
+    },
+    [collectDescendantFolderIds, commitProject]
+  );
+
+  // Build folder breadcrumb string for active file
+  const activeBreadcrumb = useMemo(() => {
+    if (!activeFile) return [] as string[];
+    const chain: string[] = [];
+    let curParent = activeFile.folderId;
+    let guard = 0;
+    while (curParent && guard < 12) {
+      const fld = project.folders.find((f) => f.id === curParent);
+      if (!fld) break;
+      chain.unshift(fld.name);
+      curParent = fld.parentId;
+      guard += 1;
+    }
+    chain.push(activeFile.name);
+    return chain;
+  }, [activeFile, project.folders]);
 
   const handleEditorChange = useCallback(
     (nextVal: string) => {
-      if (activeFile) {
-        onUpdateCodeBlock(
-          activeFile.workspaceId,
-          activeFile.notebookId,
-          activeFile.sectionId,
-          activeFile.pageId,
-          activeFile.blockId,
-          { content: nextVal }
-        );
-      } else {
-        setScratchContent(nextVal);
-      }
+      if (!activeFile) return;
+      commitProject((prev) => ({
+        ...prev,
+        files: prev.files.map((f) =>
+          f.id === activeFile.id ? { ...f, content: nextVal, updatedAt: 'Just now' } : f
+        ),
+      }));
     },
-    [activeFile, onUpdateCodeBlock]
+    [activeFile, commitProject]
   );
 
   const handleEditorLanguageChange = useCallback(
     (nextLang: string) => {
-      if (activeFile) {
-        onUpdateCodeBlock(
-          activeFile.workspaceId,
-          activeFile.notebookId,
-          activeFile.sectionId,
-          activeFile.pageId,
-          activeFile.blockId,
-          { language: nextLang }
-        );
-      } else {
-        setScratchLang(nextLang);
-      }
+      if (!activeFile) return;
+      commitProject((prev) => ({
+        ...prev,
+        files: prev.files.map((f) =>
+          f.id === activeFile.id ? { ...f, language: nextLang, updatedAt: 'Just now' } : f
+        ),
+      }));
     },
-    [activeFile, onUpdateCodeBlock]
+    [activeFile, commitProject]
   );
+
+  const activeContent = activeFile ? activeFile.content : '';
+  const activeLanguage = activeFile ? activeFile.language : 'python';
+  const activeTheme = getLanguageTheme(activeLanguage);
+  const activeLineCount = Math.max(1, (activeContent || '').split('\n').length);
+
+  // Recursive explorer renderer (supports search filter, folders, inline rename, context menu, and drag reordering)
+  const searchLower = searchQuery.trim().toLowerCase();
+
+  const folderMatchesSearch = useCallback(
+    (folderId: string): boolean => {
+      if (!searchLower) return true;
+      const fld = project.folders.find((f) => f.id === folderId);
+      if (fld && fld.name.toLowerCase().includes(searchLower)) return true;
+      const hasMatchingFile = project.files.some(
+        (f) =>
+          (f.folderId || null) === folderId &&
+          (f.name.toLowerCase().includes(searchLower) ||
+            f.content.toLowerCase().includes(searchLower))
+      );
+      if (hasMatchingFile) return true;
+      return project.folders.some(
+        (sub) => (sub.parentId || null) === folderId && folderMatchesSearch(sub.id)
+      );
+    },
+    [searchLower, project.folders, project.files]
+  );
+
+  const renderTreeNodes = (parentId: string | null, depth: number): React.ReactNode => {
+    const childFolders = project.folders
+      .filter((f) => (f.parentId || null) === parentId && folderMatchesSearch(f.id))
+      .sort((a, b) => a.order - b.order);
+
+    const childFiles = project.files
+      .filter(
+        (f) =>
+          (f.folderId || null) === parentId &&
+          (!searchLower ||
+            f.name.toLowerCase().includes(searchLower) ||
+            f.content.toLowerCase().includes(searchLower) ||
+            f.language.toLowerCase().includes(searchLower))
+      )
+      .sort((a, b) => a.order - b.order);
+
+    return (
+      <>
+        {childFolders.map((folder) => {
+          const isCollapsed = searchLower ? false : Boolean(collapsedFolders[folder.id]);
+          const isSelectedFld = selectedFolderId === folder.id;
+          const isRenaming =
+            renamingItem?.kind === 'folder' && renamingItem.id === folder.id;
+          const isDropBefore =
+            dropTarget?.kind === 'folder' && dropTarget.id === folder.id && dropTarget.pos === 'before';
+          const isDropInside =
+            (dropTarget?.kind === 'folder' && dropTarget.id === folder.id && dropTarget.pos === 'inside') ||
+            externalFileDropOver === folder.id;
+          const isDropAfter =
+            dropTarget?.kind === 'folder' && dropTarget.id === folder.id && dropTarget.pos === 'after';
+
+          return (
+            <div key={folder.id} className="relative">
+              {isDropBefore && (
+                <div
+                  className="h-0.5 rounded-full mx-1 mb-0.5 pointer-events-none"
+                  style={{ backgroundColor: activePalette.primary }}
+                />
+              )}
+              <div
+                draggable={!isRenaming}
+                onDragStart={(e) => {
+                  e.stopPropagation();
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('application/x-aether-ide-item', JSON.stringify({ kind: 'folder', id: folder.id }));
+                  setDragItem({ kind: 'folder', id: folder.id });
+                }}
+                onDragEnd={() => {
+                  setDragItem(null);
+                  setDropTarget(null);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.dataTransfer.types.includes('Files')) {
+                    setExternalFileDropOver(folder.id);
+                    return;
+                  }
+                  if (!dragItem || (dragItem.kind === 'folder' && dragItem.id === folder.id)) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+                  const pos: 'before' | 'inside' | 'after' =
+                    relY < 0.25 ? 'before' : relY > 0.75 ? 'after' : 'inside';
+                  setDropTarget({ kind: 'folder', id: folder.id, pos });
+                }}
+                onDragLeave={(e) => {
+                  e.stopPropagation();
+                  if (externalFileDropOver === folder.id) {
+                    setExternalFileDropOver(null);
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    setExternalFileDropOver(null);
+                    void handleImportExternalFiles(e.dataTransfer.files, folder.id);
+                    return;
+                  }
+                  if (dragItem && dropTarget) {
+                    handleApplyInternalDrop(dragItem, dropTarget);
+                  } else if (dragItem) {
+                    handleApplyInternalDrop(dragItem, { kind: 'folder', id: folder.id, pos: 'inside' });
+                  }
+                  setDragItem(null);
+                  setDropTarget(null);
+                }}
+                onClick={() => {
+                  setSelectedFolderId(folder.id);
+                  setCollapsedFolders((prev) => ({
+                    ...prev,
+                    [folder.id]: !prev[folder.id],
+                  }));
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSelectedFolderId(folder.id);
+                  setContextMenu({ kind: 'folder', id: folder.id, x: e.clientX, y: e.clientY });
+                }}
+                style={{
+                  paddingLeft: `${depth * 12 + 8}px`,
+                  borderColor:
+                    isDropInside ||
+                    (contextMenu?.kind === 'folder' && contextMenu.id === folder.id)
+                      ? activePalette.primary
+                      : undefined,
+                  backgroundColor: isDropInside
+                    ? `${activePalette.primary}22`
+                    : contextMenu?.kind === 'folder' && contextMenu.id === folder.id
+                    ? `${activePalette.primary}18`
+                    : isSelectedFld
+                    ? darkMode
+                      ? 'rgba(255,255,255,0.06)'
+                      : 'rgba(15,23,42,0.05)'
+                    : undefined,
+                }}
+                className={`group flex items-center gap-1.5 pr-2 py-1.5 rounded-xl border border-transparent text-xs font-medium cursor-pointer transition-all select-none ${
+                  darkMode
+                    ? 'hover:bg-white/[0.06] text-slate-200'
+                    : 'hover:bg-slate-900/[0.05] text-slate-800'
+                }`}
+              >
+                {isCollapsed ? (
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-65" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-65" />
+                )}
+                {isCollapsed ? (
+                  <Folder className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                ) : (
+                  <FolderOpen className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                )}
+                {isRenaming ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={renamingItem.value}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) =>
+                      setRenamingItem((prev) => (prev ? { ...prev, value: e.target.value } : prev))
+                    }
+                    onBlur={handleCommitRename}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleCommitRename();
+                      if (e.key === 'Escape') setRenamingItem(null);
+                    }}
+                    className={`flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs border focus:outline-none ${
+                      darkMode
+                        ? 'bg-black/40 border-white/25 text-white'
+                        : 'bg-white border-slate-400 text-slate-900'
+                    }`}
+                  />
+                ) : (
+                  <span className="truncate flex-1">{folder.name}</span>
+                )}
+              </div>
+              {isDropAfter && (
+                <div
+                  className="h-0.5 rounded-full mx-1 mt-0.5 pointer-events-none"
+                  style={{ backgroundColor: activePalette.primary }}
+                />
+              )}
+
+              {!isCollapsed && (
+                <div className="mt-0.5 space-y-0.5">
+                  {renderTreeNodes(folder.id, depth + 1)}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {childFiles.map((file) => {
+          const t = getLanguageTheme(file.language);
+          const isSelected = activeFileId === file.id;
+          const isRenaming = renamingItem?.kind === 'file' && renamingItem.id === file.id;
+          const isDropBefore =
+            dropTarget?.kind === 'file' && dropTarget.id === file.id && dropTarget.pos === 'before';
+          const isDropAfter =
+            dropTarget?.kind === 'file' && dropTarget.id === file.id && dropTarget.pos === 'after';
+
+          return (
+            <div key={file.id} className="relative">
+              {isDropBefore && (
+                <div
+                  className="h-0.5 rounded-full mx-1 mb-0.5 pointer-events-none"
+                  style={{ backgroundColor: activePalette.primary }}
+                />
+              )}
+              <div
+                draggable={!isRenaming}
+                onDragStart={(e) => {
+                  e.stopPropagation();
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('application/x-aether-ide-item', JSON.stringify({ kind: 'file', id: file.id }));
+                  setDragItem({ kind: 'file', id: file.id });
+                }}
+                onDragEnd={() => {
+                  setDragItem(null);
+                  setDropTarget(null);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.dataTransfer.types.includes('Files')) {
+                    setExternalFileDropOver(file.folderId || '__root__');
+                    return;
+                  }
+                  if (!dragItem || (dragItem.kind === 'file' && dragItem.id === file.id)) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+                  setDropTarget({
+                    kind: 'file',
+                    id: file.id,
+                    pos: relY < 0.5 ? 'before' : 'after',
+                  });
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    setExternalFileDropOver(null);
+                    void handleImportExternalFiles(e.dataTransfer.files, file.folderId || null);
+                    return;
+                  }
+                  if (dragItem && dropTarget) {
+                    handleApplyInternalDrop(dragItem, dropTarget);
+                  }
+                  setDragItem(null);
+                  setDropTarget(null);
+                }}
+                onClick={() => {
+                  setSelectedFolderId(file.folderId || null);
+                  handleSelectFile(file.id);
+                }}
+                onDoubleClick={() => {
+                  setRenamingItem({ kind: 'file', id: file.id, value: file.name });
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleSelectFile(file.id);
+                  setContextMenu({ kind: 'file', id: file.id, x: e.clientX, y: e.clientY });
+                }}
+                style={{
+                  paddingLeft: `${depth * 12 + 12}px`,
+                  backgroundColor:
+                    contextMenu?.kind === 'file' && contextMenu.id === file.id
+                      ? `${activePalette.primary}24`
+                      : isSelected
+                      ? `${activePalette.primary}1a`
+                      : undefined,
+                  borderColor:
+                    contextMenu?.kind === 'file' && contextMenu.id === file.id
+                      ? activePalette.primary
+                      : isSelected
+                      ? `${activePalette.primary}45`
+                      : 'transparent',
+                }}
+                className={`group flex items-center gap-2 pr-2 py-1.5 rounded-xl border text-xs cursor-pointer transition-all select-none ${
+                  isSelected
+                    ? darkMode
+                      ? 'text-white font-semibold'
+                      : 'text-slate-950 font-semibold shadow-xs'
+                    : darkMode
+                    ? 'hover:bg-white/[0.06] text-slate-300'
+                    : 'hover:bg-slate-900/[0.05] text-slate-700'
+                }`}
+                title={`${file.name} (${t.name}) — Drag to rearrange, right-click for options`}
+              >
+                <FileCode2
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: t.dotColor }}
+                />
+                {isRenaming ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={renamingItem.value}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) =>
+                      setRenamingItem((prev) => (prev ? { ...prev, value: e.target.value } : prev))
+                    }
+                    onBlur={handleCommitRename}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleCommitRename();
+                      if (e.key === 'Escape') setRenamingItem(null);
+                    }}
+                    className={`flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs border focus:outline-none ${
+                      darkMode
+                        ? 'bg-black/40 border-white/25 text-white'
+                        : 'bg-white border-slate-400 text-slate-900'
+                    }`}
+                  />
+                ) : (
+                  <span className="truncate flex-1">{file.name}</span>
+                )}
+              </div>
+              {isDropAfter && (
+                <div
+                  className="h-0.5 rounded-full mx-1 mt-0.5 pointer-events-none"
+                  style={{ backgroundColor: activePalette.primary }}
+                />
+              )}
+            </div>
+          );
+        })}
+      </>
+    );
+  };
+
+  const contextMenuElement =
+    typeof document !== 'undefined'
+      ? createPortal(
+          <AnimatePresence>
+            {contextMenu && (
+              <motion.div
+                key={`${contextMenu.kind}-${contextMenu.id}-${contextMenu.x}-${contextMenu.y}`}
+                initial={{ opacity: 0, scale: 0.9, y: -6, filter: 'blur(6px)' }}
+                animate={{ opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' }}
+                exit={{ opacity: 0, scale: 0.92, y: -4, filter: 'blur(4px)' }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onContextMenu={(e) => e.preventDefault()}
+                style={{
+                  left: Math.min(
+                    typeof window !== 'undefined' ? window.innerWidth - 210 : contextMenu.x,
+                    Math.max(8, contextMenu.x)
+                  ),
+                  top: Math.min(
+                    typeof window !== 'undefined' ? window.innerHeight - 260 : contextMenu.y,
+                    Math.max(8, contextMenu.y)
+                  ),
+                  transformOrigin: 'top left',
+                  backdropFilter: 'blur(22px) saturate(1.5)',
+                  WebkitBackdropFilter: 'blur(22px) saturate(1.5)',
+                  boxShadow: darkMode
+                    ? `0 18px 42px -10px rgba(0,0,0,0.75), 0 0 0 1px ${activePalette.primary}22`
+                    : `0 16px 36px -10px rgba(15,23,42,0.18), 0 0 0 1px ${activePalette.primary}20`,
+                }}
+                className={`fixed z-[300] w-48 rounded-2xl border p-1.5 space-y-0.5 ${
+                  darkMode
+                    ? 'bg-slate-900/86 border-white/18 text-slate-100'
+                    : 'bg-white/90 border-slate-200/90 text-slate-800'
+                }`}
+              >
+            {contextMenu.kind === 'file'
+              ? (() => {
+                  const targetFile = project.files.find((f) => f.id === contextMenu.id);
+                  if (!targetFile) return null;
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSelectFile(targetFile.id);
+                          setContextMenu(null);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                          darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                        }`}
+                      >
+                        <FileCode2 className="w-3.5 h-3.5 opacity-75" />
+                        <span>Open in Tab</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleDownloadFile(targetFile);
+                          setContextMenu(null);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                          darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                        }`}
+                      >
+                        <Download className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                        <span>Download</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingItem({
+                            kind: 'file',
+                            id: targetFile.id,
+                            value: targetFile.name,
+                          });
+                          setContextMenu(null);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                          darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                        }`}
+                      >
+                        <Edit3 className="w-3.5 h-3.5 opacity-75" />
+                        <span>Rename</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleDuplicateFile(targetFile);
+                          setContextMenu(null);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                          darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                        }`}
+                      >
+                        <Copy className="w-3.5 h-3.5 opacity-75" />
+                        <span>Duplicate</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(targetFile.content || '');
+                          setContextMenu(null);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                          darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                        }`}
+                      >
+                        <Copy className="w-3.5 h-3.5 opacity-75" />
+                        <span>Copy Code</span>
+                      </button>
+                      {targetFile.folderId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleApplyInternalDrop(
+                              { kind: 'file', id: targetFile.id },
+                              { kind: 'root', id: null, pos: 'inside' }
+                            );
+                            setContextMenu(null);
+                          }}
+                          className={`w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                            darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                          }`}
+                        >
+                          <CornerUpLeft className="w-3.5 h-3.5 opacity-75" />
+                          <span>Move to Root</span>
+                        </button>
+                      )}
+                      <div className={`my-1 border-t ${darkMode ? 'border-white/10' : 'border-slate-200'}`} />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleDeleteFile(targetFile.id);
+                          setContextMenu(null);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 text-rose-400 hover:bg-rose-500/15 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete File</span>
+                      </button>
+                    </>
+                  );
+                })()
+              : (() => {
+                  const targetFolder = project.folders.find((f) => f.id === contextMenu.id);
+                  if (!targetFolder) return null;
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleCreateFile(targetFolder.id);
+                          setContextMenu(null);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                          darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                        }`}
+                      >
+                        <FilePlus className="w-3.5 h-3.5 opacity-75" />
+                        <span>New File Inside</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleCreateFolder(targetFolder.id);
+                          setContextMenu(null);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                          darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                        }`}
+                      >
+                        <FolderPlus className="w-3.5 h-3.5 opacity-75" />
+                        <span>New Folder Inside</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingItem({
+                            kind: 'folder',
+                            id: targetFolder.id,
+                            value: targetFolder.name,
+                          });
+                          setContextMenu(null);
+                        }}
+                        className={`w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                          darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                        }`}
+                      >
+                        <Edit3 className="w-3.5 h-3.5 opacity-75" />
+                        <span>Rename Folder</span>
+                      </button>
+                      {targetFolder.parentId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleApplyInternalDrop(
+                              { kind: 'folder', id: targetFolder.id },
+                              { kind: 'root', id: null, pos: 'inside' }
+                            );
+                            setContextMenu(null);
+                          }}
+                          className={`w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                            darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                          }`}
+                        >
+                          <CornerUpLeft className="w-3.5 h-3.5 opacity-75" />
+                          <span>Move to Root</span>
+                        </button>
+                      )}
+                      <div className={`my-1 border-t ${darkMode ? 'border-white/10' : 'border-slate-200'}`} />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleDeleteFolder(targetFolder.id);
+                          setContextMenu(null);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 text-rose-400 hover:bg-rose-500/15 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete Folder</span>
+                      </button>
+                    </>
+                  );
+                })()}
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )
+      : null;
 
   const ideShell = (
     <div
       data-lenis-prevent
-      className={`relative flex-1 min-h-0 w-full h-full flex flex-col overflow-hidden ${
+      className={`liquid-glass relative flex-1 min-h-0 w-full h-full flex flex-col overflow-hidden ${
         standalone
           ? darkMode
-            ? 'bg-[#121318]/92 text-slate-100'
-            : 'bg-[#f8fafc]/95 text-slate-900'
+            ? 'text-slate-100'
+            : 'text-slate-900'
           : ''
       }`}
+      style={{
+        background: darkMode
+          ? `radial-gradient(1000px 520px at 8% -12%, ${activePalette.primary}1e, transparent 62%), radial-gradient(820px 460px at 96% 110%, ${activePalette.accent}18, transparent 62%), rgba(10, 15, 28, 0.72)`
+          : `radial-gradient(1000px 520px at 8% -12%, ${activePalette.primary}14, transparent 62%), radial-gradient(820px 460px at 96% 110%, ${activePalette.accent}12, transparent 62%), rgba(248, 250, 252, 0.76)`,
+        backdropFilter: 'blur(22px) saturate(1.4)',
+        WebkitBackdropFilter: 'blur(22px) saturate(1.4)',
+      }}
     >
-            {/* VS Code Titlebar — Aether Liquid Glass Edition */}
-            <div
-              className={`h-11 shrink-0 px-3 sm:px-4 flex items-center justify-between gap-3 border-b ${
+      {/* Hidden input for click-to-import files if desired */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) {
+            void handleImportExternalFiles(e.target.files, selectedFolderId);
+            e.target.value = '';
+          }
+        }}
+      />
+
+      {/* Aether Liquid Glass Titlebar */}
+      <div
+        className={`h-11 shrink-0 px-3 sm:px-4 flex items-center justify-between gap-3 border-b ${
+          darkMode
+            ? 'bg-slate-950/35 border-white/12 text-slate-200'
+            : 'bg-white/55 border-slate-200/85 text-slate-800'
+        }`}
+      >
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+          {standalone && (
+            <button
+              type="button"
+              onClick={onClose}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap ${
                 darkMode
-                  ? 'bg-[#141417]/95 border-white/10 text-slate-200'
-                  : 'bg-slate-100/95 border-slate-200 text-slate-800'
+                  ? 'bg-white/[0.06] border-white/14 text-slate-200 hover:text-white hover:bg-white/[0.12]'
+                  : 'bg-white/85 border-slate-200/90 text-slate-700 hover:text-slate-950 hover:bg-white'
+              }`}
+              title="Back to Library"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Library</span>
+            </button>
+          )}
+          <div
+            className="w-7 h-7 rounded-xl flex items-center justify-center border shrink-0 shadow-xs"
+            style={{
+              backgroundColor: `${activePalette.primary}20`,
+              borderColor: `${activePalette.primary}45`,
+              color: activePalette.primary,
+            }}
+          >
+            <Code2 className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex items-center gap-2">
+            <span className="text-xs sm:text-sm font-bold tracking-tight whitespace-nowrap truncate">
+              {workspaceName || 'Aether IDE'}
+            </span>
+            {activeFile && (
+              <>
+                <span className={`hidden sm:inline text-xs ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>
+                  /
+                </span>
+                <span className={`hidden sm:inline text-xs truncate font-medium ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+                  {activeBreadcrumb.join(' / ')}
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+              darkMode
+                ? 'bg-white/[0.06] border-white/14 text-slate-200 hover:bg-white/[0.12] hover:text-white'
+                : 'bg-white/80 border-slate-200/90 text-slate-700 hover:bg-white hover:text-slate-950'
+            }`}
+            title="Import files from computer (or drag & drop directly onto Explorer)"
+          >
+            <Upload className="w-3 h-3" style={{ color: activePalette.primary }} />
+            <span>Import</span>
+          </button>
+
+          {activeFile && (
+            <button
+              type="button"
+              onClick={() => handleDownloadFile(activeFile)}
+              className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                darkMode
+                  ? 'bg-white/[0.06] border-white/14 text-slate-200 hover:bg-white/[0.12] hover:text-white'
+                  : 'bg-white/80 border-slate-200/90 text-slate-700 hover:bg-white hover:text-slate-950'
+              }`}
+              title={`Download ${activeFile.name}`}
+            >
+              <Download className="w-3 h-3" style={{ color: activePalette.primary }} />
+              <span>Export</span>
+            </button>
+          )}
+
+          {!standalone && (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsFullscreen((f) => !f)}
+                className={`p-1.5 rounded-xl border transition cursor-pointer ${
+                  darkMode
+                    ? 'bg-white/[0.06] border-white/14 text-slate-300 hover:text-white hover:bg-white/[0.12]'
+                    : 'bg-white/80 border-slate-200 text-slate-600 hover:text-slate-950 hover:bg-white'
+                }`}
+                title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen IDE'}
+              >
+                {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className={`p-1.5 rounded-xl border transition cursor-pointer ${
+                  darkMode
+                    ? 'bg-white/[0.06] border-white/14 text-slate-300 hover:text-white hover:bg-white/[0.12]'
+                    : 'bg-white/80 border-slate-200 text-slate-600 hover:text-slate-950 hover:bg-white'
+                }`}
+                aria-label="Close Aether IDE"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Main Workspace: Translucent Activity Rail + Liquid Glass Explorer Drawer + CodeEditor Stage */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Far-left Activity Bar */}
+        <div
+          className={`w-11 shrink-0 flex flex-col items-center py-2.5 gap-2 border-r ${
+            darkMode
+              ? 'bg-slate-950/35 border-white/10'
+              : 'bg-white/45 border-slate-200/80'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            className={`w-8 h-8 rounded-xl flex items-center justify-center border transition cursor-pointer ${
+              sidebarOpen
+                ? darkMode
+                  ? 'bg-white/12 border-white/20 text-white shadow-xs'
+                  : 'bg-white border-slate-300 text-slate-900 shadow-xs'
+                : darkMode
+                ? 'border-transparent text-slate-500 hover:text-slate-200 hover:bg-white/[0.06]'
+                : 'border-transparent text-slate-500 hover:text-slate-900 hover:bg-white/60'
+            }`}
+            title="Explorer (Ctrl+B)"
+          >
+            <Files className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSidebarOpen(true);
+              setSearchVisible((v) => !v);
+            }}
+            className={`w-8 h-8 rounded-xl flex items-center justify-center border transition cursor-pointer ${
+              searchVisible
+                ? darkMode
+                  ? 'bg-white/12 border-white/20 text-white shadow-xs'
+                  : 'bg-white border-slate-300 text-slate-900 shadow-xs'
+                : darkMode
+                ? 'border-transparent text-slate-500 hover:text-slate-200 hover:bg-white/[0.06]'
+                : 'border-transparent text-slate-500 hover:text-slate-900 hover:bg-white/60'
+            }`}
+            title="Filter Files & Folders"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
+          <div className="mt-auto pt-2 flex flex-col items-center gap-1.5">
+            <span
+              title="Integrated PTY Terminal active inside editor"
+              className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500"
+            >
+              <Terminal className="w-4 h-4" />
+            </span>
+          </div>
+        </div>
+
+        {/* Liquid Glass Left Explorer Drawer (supports external file drop + internal rearrangement) */}
+        {sidebarOpen && (
+          <aside
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.types.includes('Files')) {
+                setExternalFileDropOver('__root__');
+              } else if (dragItem) {
+                setDropTarget({ kind: 'root', id: null, pos: 'inside' });
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setExternalFileDropOver(null);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                setExternalFileDropOver(null);
+                void handleImportExternalFiles(e.dataTransfer.files, selectedFolderId);
+                return;
+              }
+              if (dragItem) {
+                handleApplyInternalDrop(dragItem, { kind: 'root', id: null, pos: 'inside' });
+              }
+              setDragItem(null);
+              setDropTarget(null);
+            }}
+            className={`relative w-64 sm:w-68 shrink-0 border-r flex flex-col min-h-0 transition-colors ${
+              darkMode
+                ? 'bg-slate-950/30 border-white/10 text-slate-300'
+                : 'bg-white/45 border-slate-200/80 text-slate-700'
+            }`}
+          >
+            {/* Explorer Header with New File + New Folder buttons right next to each other */}
+            <div
+              className={`h-10 px-2.5 flex items-center justify-between gap-1.5 border-b shrink-0 ${
+                darkMode ? 'border-white/10' : 'border-slate-200/80'
               }`}
             >
-              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-                {standalone && (
+              <span className="text-[11px] font-bold uppercase tracking-wider opacity-75 truncate pl-1">
+                Explorer
+              </span>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleCreateFile(selectedFolderId)}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    darkMode
+                      ? 'bg-white/[0.06] hover:bg-white/[0.14] border-white/12 text-slate-100'
+                      : 'bg-white/85 hover:bg-white border-slate-200/90 text-slate-800'
+                  }`}
+                  title="New File"
+                >
+                  <FilePlus className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                  <span>File</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleCreateFolder(selectedFolderId)}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    darkMode
+                      ? 'bg-white/[0.06] hover:bg-white/[0.14] border-white/12 text-slate-100'
+                      : 'bg-white/85 hover:bg-white border-slate-200/90 text-slate-800'
+                  }`}
+                  title="New Folder"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                  <span>Folder</span>
+                </button>
+              </div>
+            </div>
+
+            {searchVisible && (
+              <div className={`p-2 border-b shrink-0 ${darkMode ? 'border-white/10' : 'border-slate-200/80'}`}>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filter files & folders..."
+                  className={`w-full px-2.5 py-1.5 rounded-xl text-xs border focus:outline-none focus:ring-1 ${
+                    darkMode
+                      ? 'bg-black/35 border-white/15 text-white placeholder:text-slate-500'
+                      : 'bg-white/90 border-slate-300 text-slate-900 placeholder:text-slate-400'
+                  }`}
+                  autoFocus
+                />
+              </div>
+            )}
+
+            {/* File Tree Container */}
+            <div
+              onClick={() => setSelectedFolderId(null)}
+              className="flex-1 overflow-y-auto no-scrollbar p-2 space-y-0.5 relative"
+            >
+              {project.folders.length === 0 && project.files.length === 0 ? (
+                <div
+                  className={`m-1 p-3.5 rounded-2xl border border-dashed text-center space-y-2 ${
+                    darkMode
+                      ? 'border-white/15 bg-white/[0.03] text-slate-400'
+                      : 'border-slate-300 bg-white/60 text-slate-600'
+                  }`}
+                >
+                  <p className="text-xs font-medium">No files yet</p>
+                  <p className="text-[11px] opacity-80">
+                    Create a file or folder above, or drag &amp; drop files here to import.
+                  </p>
+                </div>
+              ) : (
+                renderTreeNodes(null, 0)
+              )}
+            </div>
+
+            {/* External File Drag-and-Drop Overlay */}
+            {externalFileDropOver && (
+              <div
+                className="absolute inset-2 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-2 pointer-events-none z-20"
+                style={{
+                  borderColor: activePalette.primary,
+                  backgroundColor: darkMode ? 'rgba(9, 14, 28, 0.82)' : 'rgba(255, 255, 255, 0.86)',
+                  backdropFilter: 'blur(12px)',
+                }}
+              >
+                <Upload className="w-6 h-6" style={{ color: activePalette.primary }} />
+                <span className="text-xs font-bold">
+                  Drop files to import
+                </span>
+              </div>
+            )}
+          </aside>
+        )}
+
+        {/* Main Translucent Editor Viewport */}
+        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+          {/* Frosted Tab Bar */}
+          <div
+            className={`h-10 shrink-0 flex items-center gap-1 px-2 border-b overflow-x-auto no-scrollbar ${
+              darkMode
+                ? 'bg-slate-950/30 border-white/10'
+                : 'bg-white/45 border-slate-200/80'
+            }`}
+          >
+            {openTabIds.map((tabId) => {
+              const f = project.files.find((item) => item.id === tabId);
+              if (!f) return null;
+              const isSelected = activeFileId === tabId;
+              const t = getLanguageTheme(f.language);
+
+              return (
+                <div
+                  key={tabId}
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleSelectFile(tabId)}
+                  className={`h-7 px-2.5 rounded-xl flex items-center gap-1.5 text-xs border transition cursor-pointer shrink-0 select-none ${
+                    isSelected
+                      ? darkMode
+                        ? 'bg-white/12 border-white/20 text-white font-semibold shadow-xs'
+                        : 'bg-white border-slate-300 text-slate-950 font-semibold shadow-xs'
+                      : darkMode
+                      ? 'border-transparent text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
+                      : 'border-transparent text-slate-600 hover:bg-white/60'
+                  }`}
+                  style={
+                    isSelected
+                      ? { boxShadow: `inset 0 -2px 0 ${activePalette.primary}` }
+                      : undefined
+                  }
+                >
+                  <FileCode2
+                    className="w-3 h-3 shrink-0"
+                    style={{ color: t.dotColor }}
+                  />
+                  <span className="whitespace-nowrap">{f.name}</span>
                   <button
                     type="button"
-                    onClick={onClose}
-                    className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 ${
-                      darkMode
-                        ? 'bg-white/[0.05] border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
-                        : 'bg-white border-slate-200 text-slate-700 hover:text-slate-950 hover:bg-slate-50'
-                    }`}
-                    title="Back to Library"
+                    onClick={(e) => handleCloseTab(e, tabId)}
+                    className="p-0.5 rounded-md hover:bg-white/15 opacity-60 hover:opacity-100 cursor-pointer"
+                    aria-label={`Close ${f.name}`}
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Library</span>
+                    <X className="w-3 h-3" />
                   </button>
-                )}
-                <div
-                  className="w-7 h-7 rounded-lg flex items-center justify-center border shrink-0"
-                  style={{
-                    backgroundColor: `${activePalette.primary}20`,
-                    borderColor: `${activePalette.primary}45`,
-                    color: activePalette.primary,
-                  }}
-                >
-                  <Code2 className="w-4 h-4" />
                 </div>
-                <div className="min-w-0 flex items-center gap-2">
-                  <span className="text-xs sm:text-sm font-bold tracking-tight whitespace-nowrap truncate">
-                    {standalone && workspaceName ? workspaceName : 'Aether IDE'}
-                  </span>
-                  <span className={`hidden sm:inline text-xs ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>
-                    /
-                  </span>
-                  <span className={`hidden sm:inline text-xs truncate font-medium ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                    {activeFile
-                      ? `${activeFile.workspaceName} › ${activeFile.pageTitle}`
-                      : 'Standalone Scratchpad'}
-                  </span>
-                </div>
-              </div>
+              );
+            })}
+          </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                {activeFile ? (
-                  <>
-                    <div
-                      className={`hidden md:flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-lg border ${
-                        darkMode
-                          ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-300'
-                          : 'bg-emerald-50 border-emerald-300 text-emerald-700'
-                      }`}
+          {/* Breadcrumb Strip */}
+          <div
+            className={`h-7 px-3.5 flex items-center justify-between gap-2 text-[11px] border-b shrink-0 ${
+              darkMode
+                ? 'bg-slate-950/20 border-white/8 text-slate-400'
+                : 'bg-white/35 border-slate-200/70 text-slate-600'
+            }`}
+          >
+            <div className="truncate flex items-center gap-1.5">
+              {activeFile ? (
+                activeBreadcrumb.map((seg, i) => (
+                  <React.Fragment key={`${seg}-${i}`}>
+                    {i > 0 && <span className="opacity-50">›</span>}
+                    <span
+                      className={
+                        i === activeBreadcrumb.length - 1
+                          ? 'font-semibold font-mono'
+                          : ''
+                      }
+                      style={
+                        i === activeBreadcrumb.length - 1
+                          ? { color: activePalette.primary }
+                          : undefined
+                      }
                     >
-                      <RefreshCw className="w-3 h-3" />
-                      <span className="whitespace-nowrap">Live Synced · Aether-Note</span>
-                    </div>
-                    {onJumpToCodeBlockNote &&
-                      workspaces.find((w) => w.id === activeFile.workspaceId)?.mode !== 'ide-only' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onJumpToCodeBlockNote(
-                            activeFile.workspaceId,
-                            activeFile.notebookId,
-                            activeFile.sectionId,
-                            activeFile.pageId,
-                            activeFile.blockId
-                          )
-                        }
-                        className={`hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
-                          darkMode
-                            ? 'bg-sky-500/12 border-sky-400/30 text-sky-300 hover:bg-sky-500/22'
-                            : 'bg-sky-50 border-sky-300 text-sky-700 hover:bg-sky-100'
-                        }`}
-                        title="Open the synced Aether-Note page containing this code block"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        <span className="whitespace-nowrap">View Note Block</span>
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  onCreateCodeBlock &&
-                  workspaces.some((w) => (w.notebooks || []).length > 0) && (
-                    <button
-                      type="button"
-                      onClick={() => handleCreateSyncedCodeFile(true)}
-                      className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
-                        darkMode
-                          ? 'bg-sky-500/15 border-sky-400/35 text-sky-300 hover:bg-sky-500/25'
-                          : 'bg-sky-50 border-sky-300 text-sky-700 hover:bg-sky-100'
-                      }`}
-                      title="Save scratchpad as a live synced code block inside Aether-Note"
-                    >
-                      <NotebookPen className="w-3 h-3" />
-                      <span className="whitespace-nowrap">Sync to Aether-Note</span>
-                    </button>
-                  )
-                )}
-
-                {justSyncedBadge && (
-                  <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Created</span>
-                  </span>
-                )}
-
-                {!standalone && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setIsFullscreen((f) => !f)}
-                      className={`p-1.5 rounded-lg transition cursor-pointer ${
-                        darkMode
-                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                      }`}
-                      title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen IDE'}
-                    >
-                      {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      className={`p-1.5 rounded-lg transition cursor-pointer ${
-                        darkMode
-                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                      }`}
-                      aria-label="Close Aether IDE"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </>
-                )}
-              </div>
+                      {seg}
+                    </span>
+                  </React.Fragment>
+                ))
+              ) : (
+                <span>Select or create a file in Explorer to begin coding</span>
+              )}
             </div>
+            <div className="text-[11px] font-mono tabular-nums shrink-0 opacity-75">
+              {activeFile ? activeTheme.name : 'No active file'}
+            </div>
+          </div>
 
-            {/* VS Code Body: Activity Rail + Collapsible Explorer + Tabbed CodeEditor */}
-            <div className="flex-1 min-h-0 flex overflow-hidden">
-              {/* Far-left Activity Bar */}
+          {/* Embedded CodeEditor Stage Inside Liquid Glass Frame */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-3.5">
+            {activeFile ? (
               <div
-                className={`w-11 shrink-0 flex flex-col items-center py-2.5 gap-2 border-r ${
-                  darkMode ? 'bg-[#141417] border-white/10' : 'bg-slate-100 border-slate-200'
+                className={`rounded-2xl border overflow-hidden shadow-lg ${
+                  darkMode
+                    ? 'bg-slate-950/45 border-white/12'
+                    : 'bg-white/70 border-slate-200/90'
+                }`}
+                style={{ backdropFilter: 'blur(12px)' }}
+              >
+                <CodeEditor
+                  key={activeFile.id}
+                  value={activeContent}
+                  onChange={handleEditorChange}
+                  language={activeLanguage}
+                  onLanguageChange={handleEditorLanguageChange}
+                  darkMode={darkMode}
+                  themeColor={activePalette.primary}
+                  minHeight={440}
+                  isCompanion={true}
+                  placeholder={`Write ${activeTheme.name} code here...`}
+                />
+              </div>
+            ) : (
+              <div
+                className={`h-full min-h-[320px] rounded-2xl border border-dashed flex flex-col items-center justify-center gap-3 p-6 text-center ${
+                  darkMode
+                    ? 'bg-slate-950/25 border-white/14 text-slate-300'
+                    : 'bg-white/55 border-slate-300 text-slate-700'
                 }`}
               >
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen((v) => !v)}
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                    sidebarOpen
-                      ? darkMode
-                        ? 'bg-white/10 text-white'
-                        : 'bg-white text-slate-900 shadow-xs'
-                      : darkMode
-                      ? 'text-slate-500 hover:text-slate-200'
-                      : 'text-slate-500 hover:text-slate-900'
-                  }`}
-                  title="Explorer (Ctrl+B)"
-                >
-                  <Files className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSidebarOpen(true);
-                    setSearchVisible((v) => !v);
-                  }}
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                    searchVisible
-                      ? darkMode
-                        ? 'bg-white/10 text-white'
-                        : 'bg-white text-slate-900 shadow-xs'
-                      : darkMode
-                      ? 'text-slate-500 hover:text-slate-200'
-                      : 'text-slate-500 hover:text-slate-900'
-                  }`}
-                  title="Filter Synced Code Blocks"
-                >
-                  <Search className="w-4 h-4" />
-                </button>
-
-                <div className="mt-auto pt-2 flex flex-col items-center gap-1.5">
-                  <span
-                    title="Integrated PTY Terminal active inside editor"
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                      darkMode ? 'text-slate-500' : 'text-slate-500'
+                <Code2 className="w-8 h-8 opacity-60" style={{ color: activePalette.primary }} />
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold">Open IDE Ready</p>
+                  <p className="text-xs opacity-75 max-w-sm">
+                    Create a new file or folder from Explorer, or drag and drop source files to start editing.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleCreateFile(selectedFolderId)}
+                    className="px-3.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition hover:opacity-90"
+                    style={{
+                      backgroundColor: `${activePalette.primary}20`,
+                      borderColor: `${activePalette.primary}50`,
+                      color: activePalette.primary,
+                    }}
+                  >
+                    <FilePlus className="w-3.5 h-3.5" />
+                    <span>New File</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className={`px-3.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+                      darkMode
+                        ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:bg-white/[0.12]'
+                        : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
                     }`}
                   >
-                    <Terminal className="w-4 h-4" />
-                  </span>
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Import Files</span>
+                  </button>
                 </div>
               </div>
+            )}
+          </div>
+        </div>
+      </div>
 
-              {/* Left Explorer Drawer */}
-              {sidebarOpen && (
-                <aside
-                  className={`w-60 sm:w-64 shrink-0 border-r flex flex-col min-h-0 ${
-                    darkMode
-                      ? 'bg-[#1a1a1f] border-white/10 text-slate-300'
-                      : 'bg-slate-50/95 border-slate-200 text-slate-700'
-                  }`}
-                >
-                  <div
-                    className={`h-9 px-3 flex items-center justify-between border-b shrink-0 ${
-                      darkMode ? 'border-white/8' : 'border-slate-200/80'
-                    }`}
-                  >
-                    <span className="text-[11px] font-bold uppercase tracking-wider opacity-75">
-                      Explorer
-                    </span>
-                    {onCreateCodeBlock && workspaces.some((w) => (w.notebooks || []).length > 0) && (
-                      <button
-                        type="button"
-                        onClick={() => handleCreateSyncedCodeFile(false)}
-                        className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold transition cursor-pointer ${
-                          darkMode
-                            ? 'hover:bg-white/10 text-slate-200'
-                            : 'hover:bg-slate-200/70 text-slate-800'
-                        }`}
-                        title="Create a new code block inside Aether-Note and open it here"
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>New File</span>
-                      </button>
-                    )}
-                  </div>
+      {/* Bottom Frosted Status Bar */}
+      <div
+        className={`h-7 shrink-0 px-3.5 flex items-center justify-between text-[11px] font-mono border-t tabular-nums ${
+          darkMode
+            ? 'bg-slate-950/40 border-white/10 text-slate-400'
+            : 'bg-white/55 border-slate-200/80 text-slate-600'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0 truncate">
+          <span className="font-semibold" style={{ color: activePalette.primary }}>
+            Aether IDE
+          </span>
+          <span className="hidden sm:inline">
+            {project.files.length} files · {project.folders.length} folders
+          </span>
+          <span className="hidden md:inline opacity-75">Ctrl+B Explorer</span>
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <span>Ln {activeLineCount}</span>
+          <span>Spaces 4</span>
+          <span>{activeTheme.name}</span>
+        </div>
+      </div>
 
-                  {searchVisible && (
-                    <div className="p-2 border-b border-white/8 shrink-0">
-                      <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search code files..."
-                        className={`w-full px-2.5 py-1.5 rounded-lg text-xs border focus:outline-none focus:ring-1 ${
-                          darkMode
-                            ? 'bg-black/30 border-white/15 text-white placeholder:text-slate-500'
-                            : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400'
-                        }`}
-                        autoFocus
-                      />
-                    </div>
-                  )}
-
-                  <div className="flex-1 overflow-y-auto no-scrollbar p-1.5 space-y-2">
-                    {/* Scratchpad Root */}
-                    <div>
-                      <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider opacity-55">
-                        Scratchpad
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectFile(SCRATCHPAD_ID)}
-                        className={`w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left text-xs transition cursor-pointer ${
-                          activeTabId === SCRATCHPAD_ID
-                            ? darkMode
-                              ? 'bg-white/12 text-white font-semibold'
-                              : 'bg-white text-slate-900 font-semibold shadow-xs'
-                            : darkMode
-                            ? 'hover:bg-white/6 text-slate-300'
-                            : 'hover:bg-slate-200/60 text-slate-700'
-                        }`}
-                      >
-                        <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
-                        <span className="truncate flex-1">
-                          scratchpad.{getExtForLang(scratchLang)}
-                        </span>
-                        <span className="text-[10px] font-mono opacity-55 tabular-nums">
-                          {scratchLang}
-                        </span>
-                      </button>
-                    </div>
-
-                    {/* Aether-Note Synced Code Blocks Tree */}
-                    <div>
-                      <div className="px-2 py-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider opacity-55">
-                        <span>Aether-Note Blocks</span>
-                        <span className="font-mono tabular-nums">{indexedFiles.length}</span>
-                      </div>
-
-                      {filteredTree.length === 0 ? (
-                        <div
-                          className={`mx-1.5 mt-1 p-2.5 rounded-xl border border-dashed text-[11px] leading-relaxed ${
-                            darkMode
-                              ? 'border-white/10 text-slate-400 bg-white/[0.02]'
-                              : 'border-slate-300 text-slate-500 bg-white/60'
-                          }`}
-                        >
-                          {indexedFiles.length === 0
-                            ? 'No Aether-Note code blocks yet. Add a Code Block in notes or click "+ New File" above to sync live.'
-                            : 'No matching code files found.'}
-                        </div>
-                      ) : (
-                        <div className="space-y-1">
-                          {filteredTree.map((group) => {
-                            const isCollapsed = Boolean(collapsedWorkspaces[group.id]);
-                            return (
-                              <div key={group.id}>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setCollapsedWorkspaces((prev) => ({
-                                      ...prev,
-                                      [group.id]: !prev[group.id],
-                                    }))
-                                  }
-                                  className={`w-full px-1.5 py-1 rounded-md flex items-center gap-1.5 text-[11.5px] font-semibold cursor-pointer ${
-                                    darkMode
-                                      ? 'hover:bg-white/6 text-slate-200'
-                                      : 'hover:bg-slate-200/60 text-slate-800'
-                                  }`}
-                                >
-                                  {isCollapsed ? (
-                                    <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-65" />
-                                  ) : (
-                                    <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-65" />
-                                  )}
-                                  <FolderOpen
-                                    className="w-3.5 h-3.5 shrink-0"
-                                    style={{ color: activePalette.primary }}
-                                  />
-                                  <span className="truncate">{group.name}</span>
-                                </button>
-
-                                {!isCollapsed && (
-                                  <div className="pl-3 mt-0.5 space-y-0.5">
-                                    {group.files.map((file) => {
-                                      const t = getLanguageTheme(file.language);
-                                      const selected = activeTabId === file.blockId;
-                                      return (
-                                        <button
-                                          key={file.blockId}
-                                          type="button"
-                                          onClick={() => handleSelectFile(file.blockId)}
-                                          className={`w-full px-2 py-1.5 rounded-lg flex items-center gap-2 text-left text-xs transition cursor-pointer ${
-                                            selected
-                                              ? darkMode
-                                                ? 'bg-white/12 text-white font-semibold'
-                                                : 'bg-white text-slate-900 font-semibold shadow-xs'
-                                              : darkMode
-                                              ? 'hover:bg-white/6 text-slate-300'
-                                              : 'hover:bg-slate-200/60 text-slate-700'
-                                          }`}
-                                          title={`${file.notebookTitle} › ${file.sectionTitle} › ${file.pageTitle}`}
-                                        >
-                                          <FileCode2
-                                            className="w-3.5 h-3.5 shrink-0"
-                                            style={{ color: t.dotColor }}
-                                          />
-                                          <div className="min-w-0 flex-1">
-                                            <div className="truncate leading-tight">
-                                              {file.fileName}
-                                            </div>
-                                            <div className="truncate text-[9.5px] opacity-55">
-                                              {file.pageTitle}
-                                            </div>
-                                          </div>
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </aside>
-              )}
-
-              {/* Main Editor Area */}
-              <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-                {/* Editor File Tabs */}
-                <div
-                  className={`h-9 shrink-0 flex items-center gap-0.5 px-1.5 border-b overflow-x-auto no-scrollbar ${
-                    darkMode ? 'bg-[#141417] border-white/10' : 'bg-slate-100 border-slate-200'
-                  }`}
-                >
-                  {openTabIds.map((tabId) => {
-                    const isScratch = tabId === SCRATCHPAD_ID;
-                    const f = !isScratch ? filesById.get(tabId) : null;
-                    if (!isScratch && !f) return null;
-                    const isSelected = activeTabId === tabId;
-                    const tabLang = isScratch ? scratchLang : f!.language;
-                    const t = getLanguageTheme(tabLang);
-                    const label = isScratch
-                      ? `scratchpad.${getExtForLang(scratchLang)}`
-                      : f!.fileName;
-
-                    return (
-                      <div
-                        key={tabId}
-                        role="tab"
-                        aria-selected={isSelected}
-                        onClick={() => setActiveTabId(tabId)}
-                        className={`h-7 px-2.5 rounded-t-lg flex items-center gap-1.5 text-xs border-b-2 transition cursor-pointer shrink-0 select-none ${
-                          isSelected
-                            ? darkMode
-                              ? 'bg-[#1e1e1e] text-white font-semibold'
-                              : 'bg-white text-slate-900 font-semibold'
-                            : darkMode
-                            ? 'border-transparent text-slate-400 hover:bg-white/5 hover:text-slate-200'
-                            : 'border-transparent text-slate-600 hover:bg-slate-200/70'
-                        }`}
-                        style={{
-                          borderBottomColor: isSelected ? activePalette.primary : 'transparent',
-                        }}
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: t.dotColor }}
-                        />
-                        <span className="whitespace-nowrap">{label}</span>
-                        {openTabIds.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={(e) => handleCloseTab(e, tabId)}
-                            className="p-0.5 rounded hover:bg-white/15 opacity-60 hover:opacity-100 cursor-pointer"
-                            aria-label={`Close ${label}`}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Live Sync Breadcrumb Strip */}
-                <div
-                  className={`h-7 px-3 flex items-center justify-between gap-2 text-[11px] border-b shrink-0 ${
-                    darkMode
-                      ? 'bg-[#1c1c20] border-white/8 text-slate-400'
-                      : 'bg-white border-slate-200/80 text-slate-600'
-                  }`}
-                >
-                  <div className="truncate flex items-center gap-1.5">
-                    {activeFile ? (
-                      <>
-                        <span>{activeFile.workspaceName}</span>
-                        <span>›</span>
-                        <span>{activeFile.notebookTitle}</span>
-                        <span>›</span>
-                        <span>{activeFile.sectionTitle}</span>
-                        <span>›</span>
-                        <span className="font-semibold" style={{ color: activePalette.primary }}>
-                          {activeFile.pageTitle}
-                        </span>
-                        <span>›</span>
-                        <span className="font-mono">{activeFile.fileName}</span>
-                      </>
-                    ) : (
-                      <span>Local Scratchpad · Ready to execute or promote to Aether-Note</span>
-                    )}
-                  </div>
-                  <div className="text-[10.5px] font-mono tabular-nums shrink-0 opacity-75">
-                    {activeTheme.name}
-                  </div>
-                </div>
-
-                {/* Embedded Developed CodeEditor + PTY Terminal */}
-                <div className="flex-1 min-h-0 overflow-y-auto p-2 sm:p-3">
-                  <CodeEditor
-                    key={activeFile ? activeFile.blockId : SCRATCHPAD_ID}
-                    value={activeContent}
-                    onChange={handleEditorChange}
-                    language={activeLanguage}
-                    onLanguageChange={handleEditorLanguageChange}
-                    darkMode={darkMode}
-                    themeColor={activePalette.primary}
-                    minHeight={440}
-                    isCompanion={true}
-                    placeholder={
-                      activeFile
-                        ? `// Edits here reflect immediately inside "${activeFile.pageTitle}"...`
-                        : '// Write or paste code here, press Run ▶ for interactive terminal...'
-                    }
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Bottom IDE Status Bar */}
-            <div
-              className={`h-6 shrink-0 px-3 flex items-center justify-between text-[10.5px] font-mono border-t tabular-nums ${
-                darkMode
-                  ? 'bg-[#141417] border-white/10 text-slate-400'
-                  : 'bg-slate-100 border-slate-200 text-slate-600'
-              }`}
-            >
-              <div className="flex items-center gap-3 min-w-0 truncate">
-                <span className="font-semibold" style={{ color: activePalette.primary }}>
-                  {activeFile ? 'Aether-Note Two-Way Sync' : 'Scratchpad Buffer'}
-                </span>
-                <span className="hidden sm:inline">Ctrl+B Explorer</span>
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
-                <span>Ln {activeLineCount}</span>
-                <span>Spaces: 4</span>
-                <span>{activeTheme.name}</span>
-              </div>
-            </div>
+      {contextMenuElement}
     </div>
   );
 
@@ -966,7 +1901,7 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
           data-lenis-prevent
           role="dialog"
           aria-modal="true"
-          aria-label="Aether IDE — Live Code Workspace"
+          aria-label="Aether IDE"
           className={`fixed inset-0 z-[240] flex items-center justify-center ${
             isFullscreen ? 'p-0' : 'p-2 sm:p-4 md:p-6'
           }`}
@@ -991,13 +1926,8 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
                 ? 'w-full h-[100dvh] rounded-none'
                 : 'w-full max-w-[1380px] h-[90dvh] max-h-[860px] rounded-2xl sm:rounded-3xl'
             } ${
-              darkMode
-                ? 'bg-[#18181b]/95 border-white/15 text-slate-100'
-                : 'bg-[#f8fafc]/95 border-slate-300/90 text-slate-900'
+              darkMode ? 'border-white/15' : 'border-slate-300/90'
             }`}
-            style={{
-              backdropFilter: 'blur(26px)',
-            }}
           >
             {ideShell}
           </motion.div>
