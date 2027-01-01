@@ -23,16 +23,20 @@ import {
   Minimize2,
   Gauge,
   ShieldCheck,
+  Kanban,
+  ArrowRightCircle,
 } from 'lucide-react';
 import { EclipseMoonIcon } from './EclipseMoonIcon';
 import { useEclipseCycle } from '../utils/eclipseCycles';
 import {
+  BoardState,
   CalendarEventEntry,
   ColorPalette,
   ExamScheduleEntry,
   TaskItem,
   TimetableSlot,
 } from '../types';
+import { resolveBoardCompletionTarget } from '../utils/boardState';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 import {
   TIMETABLE_PAUSE_EVENT,
@@ -52,12 +56,12 @@ import {
 } from '../utils/scheduleStatus';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
 
-export type NotificationTab = 'general' | 'timetable' | 'exams' | 'tasks';
+export type NotificationTab = 'general' | 'timetable' | 'exams' | 'tasks' | 'board';
 
 export interface AppNotificationItem {
   id: string;
   tab?: NotificationTab;
-  kind: 'task' | 'exam' | 'calendar' | 'planner' | 'source' | 'activity' | 'feature' | 'timetable' | 'reminder';
+  kind: 'task' | 'exam' | 'calendar' | 'planner' | 'source' | 'activity' | 'feature' | 'timetable' | 'reminder' | 'board';
   iconKind?: 'low-end' | 'encrypted-aet' | 'monthly-recap';
   title: string;
   subtitle: string;
@@ -68,6 +72,7 @@ export interface AppNotificationItem {
   badge?: string;
   featured?: boolean;
   taskId?: string;
+  boardItemId?: string;
   ctaLabel?: string;
   onCtaClick?: () => void;
   secondaryCtaLabel?: string;
@@ -81,7 +86,9 @@ export interface NotificationScheduleFeed {
   calendarEvents?: CalendarEventEntry[];
   examSchedules: ExamScheduleEntry[];
   tasks: TaskItem[];
+  boardState?: BoardState;
   onToggleTask?: (taskId: string) => void;
+  onAdvanceBoardItem?: (itemId: string) => void;
   onJumpToDashboard?: () => void;
   onJumpToAnalytics?: () => void;
 }
@@ -1384,9 +1391,10 @@ export function buildLiveTabNotifications(
   timetableItems: AppNotificationItem[];
   examItems: AppNotificationItem[];
   taskItems: AppNotificationItem[];
+  boardNotifItems: AppNotificationItem[];
 } {
   if (!scheduleFeed) {
-    return { timetableItems: [], examItems: [], taskItems: [] };
+    return { timetableItems: [], examItems: [], taskItems: [], boardNotifItems: [] };
   }
 
   const {
@@ -1701,10 +1709,32 @@ export function buildLiveTabNotifications(
     return a.prioRank - b.prioRank;
   });
 
+  // 4. Board: Kanban columns & non-final items for Notification Bar badge + search
+  const boardColumns = scheduleFeed?.boardState?.columns || [];
+  const boardRawItems = scheduleFeed?.boardState?.items || [];
+  const lastBoardColId = boardColumns.length > 0 ? boardColumns[boardColumns.length - 1].id : '';
+  const colById = new Map(boardColumns.map((c) => [c.id, c]));
+  const boardNotifItems: AppNotificationItem[] = boardRawItems
+    .filter((it) => (boardColumns.length > 1 ? it.columnId !== lastBoardColId : true))
+    .map((it) => {
+      const col = colById.get(it.columnId);
+      return {
+        id: `board:${it.id}:${it.columnId}`,
+        tab: 'board',
+        kind: 'board',
+        boardItemId: it.id,
+        title: it.title,
+        subtitle: `${col?.title || 'Board'}${it.notes ? ` · ${it.notes}` : ''}`,
+        timeLabel: col?.title || 'Stage',
+        onAction: onJumpToDashboard,
+      };
+    });
+
   return {
     timetableItems: timetableEntries.map((e) => e.item),
     examItems: examEntries.map((e) => e.item),
     taskItems: taskEntries.map((e) => e.item),
+    boardNotifItems,
   };
 }
 
@@ -1808,13 +1838,14 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
     const handleSelectTab = useCallback((nextTab: NotificationTab) => {
       setActiveTab((prevTab) => {
         if (prevTab === nextTab) return prevTab;
-        const order: NotificationTab[] = ['general', 'timetable', 'exams', 'tasks'];
+        const order: NotificationTab[] = ['general', 'timetable', 'exams', 'tasks', 'board'];
         const prevIdx = order.indexOf(prevTab);
         const nextIdx = order.indexOf(nextTab);
         setTabDirection(nextIdx >= prevIdx ? 1 : -1);
         return nextTab;
       });
     }, []);
+    const [selectedBoardStageFilter, setSelectedBoardStageFilter] = useState<string>('all');
 
     const handleTabPanelRef = useCallback((node: HTMLDivElement | null) => {
       if (!node) return;
@@ -1926,7 +1957,7 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
       };
     }, []);
 
-    const { timetableItems, examItems, taskItems } = useMemo(
+    const { timetableItems, examItems, taskItems, boardNotifItems } = useMemo(
       () => buildLiveTabNotifications(scheduleFeed, liveNow),
       [scheduleFeed, liveNow, pauseRevision]
     );
@@ -1954,6 +1985,11 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
       [taskItems, dismissedIds]
     );
 
+    const visibleBoardItems = useMemo(
+      () => boardNotifItems.filter((item) => !dismissedIds.has(item.id)),
+      [boardNotifItems, dismissedIds]
+    );
+
     const activeList = useMemo(() => {
       switch (activeTab) {
         case 'timetable':
@@ -1962,14 +1998,16 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
           return visibleExams;
         case 'tasks':
           return visibleTasks;
+        case 'board':
+          return visibleBoardItems;
         default:
           return generalItems;
       }
-    }, [activeTab, generalItems, visibleTimetable, visibleExams, visibleTasks]);
+    }, [activeTab, generalItems, visibleTimetable, visibleExams, visibleTasks, visibleBoardItems]);
 
     const allTabItems = useMemo(
-      () => [...generalItems, ...visibleTimetable, ...visibleExams, ...visibleTasks],
-      [generalItems, visibleTimetable, visibleExams, visibleTasks]
+      () => [...generalItems, ...visibleTimetable, ...visibleExams, ...visibleTasks, ...visibleBoardItems],
+      [generalItems, visibleTimetable, visibleExams, visibleTasks, visibleBoardItems]
     );
 
     const unreadCount = useMemo(
@@ -2146,6 +2184,8 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
             return <ShieldCheck className="w-3.5 h-3.5" />;
           }
           return <MousePointerClick className="w-3.5 h-3.5" />;
+        case 'board':
+          return <Kanban className="w-3.5 h-3.5" />;
         default:
           return <Layers className="w-3.5 h-3.5" />;
       }
@@ -2158,8 +2198,9 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
     }> = [
       { id: 'general', label: 'General', count: generalItems.length },
       { id: 'timetable', label: 'Timetable', count: visibleTimetable.length },
-      { id: 'exams', label: 'Exam Schedule', count: visibleExams.length },
+      { id: 'exams', label: 'Exams', count: visibleExams.length },
       { id: 'tasks', label: 'Tasks', count: visibleTasks.length },
+      { id: 'board', label: 'Board', count: scheduleFeed?.boardState?.items?.length || visibleBoardItems.length },
     ];
 
     if (typeof document === 'undefined') return null;
@@ -3149,7 +3190,277 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                     </AnimatePresence>
                   </div>
                 </>
-              ) : activeList.length === 0 ? (
+              ) : activeTab === 'board' ? (() => {
+                const boardCols = scheduleFeed?.boardState?.columns || [];
+                const boardItemsAll = scheduleFeed?.boardState?.items || [];
+                const activeCols =
+                  selectedBoardStageFilter === 'all'
+                    ? boardCols
+                    : boardCols.filter((c) => c.id === selectedBoardStageFilter);
+                return (
+                  <div className="space-y-2.5">
+                    {/* Compact Liquid Glass Mock of the Dashboard Kanban Board Card */}
+                    <div
+                      className={`rounded-2xl border p-3 space-y-2.5 ${
+                        darkMode
+                          ? 'bg-white/[0.045] border-white/12'
+                          : 'bg-white/85 border-slate-200/90 shadow-xs'
+                      }`}
+                    >
+                      {/* Board Card Header */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div
+                            className="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: `${activePalette.primary}18`,
+                              borderColor: `${activePalette.primary}45`,
+                              color: activePalette.primary,
+                            }}
+                          >
+                            <Kanban className="w-3.5 h-3.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold truncate">Kanban Board Overview</p>
+                            <p className={`text-[10px] font-mono tabular-nums ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                              {boardCols.length} stages · {boardItemsAll.length} {boardItemsAll.length === 1 ? 'card' : 'cards'}
+                            </p>
+                          </div>
+                        </div>
+
+                        {scheduleFeed?.onJumpToDashboard && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              scheduleFeed.onJumpToDashboard?.();
+                              onClose();
+                            }}
+                            className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition cursor-pointer shrink-0 ${
+                              darkMode
+                                ? 'bg-white/[0.06] border-white/12 text-slate-200 hover:bg-white/12'
+                                : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            <span>Open Board</span>
+                            <ArrowRight className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Stage Pipeline Filter Strip */}
+                      {boardCols.length > 0 && (
+                        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBoardStageFilter('all')}
+                            className={`px-2 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap transition cursor-pointer ${
+                              selectedBoardStageFilter === 'all'
+                                ? darkMode
+                                  ? 'bg-white/15 border-white/25 text-white'
+                                  : 'bg-slate-900 text-white border-slate-900'
+                                : darkMode
+                                ? 'bg-white/[0.03] border-white/10 text-slate-400 hover:text-white'
+                                : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            All ({boardItemsAll.length})
+                          </button>
+                          {boardCols.map((col) => {
+                            const count = boardItemsAll.filter((it) => it.columnId === col.id).length;
+                            const isSelected = selectedBoardStageFilter === col.id;
+                            return (
+                              <button
+                                key={col.id}
+                                type="button"
+                                onClick={() => setSelectedBoardStageFilter(col.id)}
+                                style={
+                                  isSelected
+                                    ? {
+                                        borderColor: col.color,
+                                        backgroundColor: `${col.color}22`,
+                                      }
+                                    : undefined
+                                }
+                                className={`px-2 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
+                                  isSelected
+                                    ? darkMode
+                                      ? 'text-white'
+                                      : 'text-slate-950'
+                                    : darkMode
+                                    ? 'bg-white/[0.03] border-white/10 text-slate-300 hover:border-white/20'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300'
+                                }`}
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: col.color }}
+                                />
+                                <span>{col.title}</span>
+                                <span className="font-mono text-[9px] opacity-75 tabular-nums">{count}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Horizontal Mini Kanban Column Board Mock Preview */}
+                      {boardCols.length > 0 && (
+                        <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                          {boardCols.slice(0, 3).map((col) => {
+                            const colCards = boardItemsAll.filter((it) => it.columnId === col.id);
+                            return (
+                              <div
+                                key={`mini-col-${col.id}`}
+                                onClick={() => setSelectedBoardStageFilter(col.id)}
+                                className={`rounded-xl border p-2 space-y-1.5 cursor-pointer transition ${
+                                  darkMode
+                                    ? 'bg-slate-950/55 border-white/10 hover:border-white/20'
+                                    : 'bg-slate-50/90 border-slate-200/80 hover:border-slate-300'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <div className="flex items-center gap-1 min-w-0">
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: col.color }}
+                                    />
+                                    <span className="text-[10px] font-bold truncate">{col.title}</span>
+                                  </div>
+                                  <span className={`text-[9.5px] font-mono tabular-nums ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                                    {colCards.length}
+                                  </span>
+                                </div>
+                                <div className="space-y-1">
+                                  {colCards.length === 0 ? (
+                                    <div className={`text-[9px] italic opacity-55 py-1`}>
+                                      Empty
+                                    </div>
+                                  ) : (
+                                    colCards.slice(0, 2).map((card) => (
+                                      <div
+                                        key={`mini-card-${card.id}`}
+                                        className={`rounded-md px-1.5 py-1 border-l-2 text-[9.5px] font-medium truncate ${
+                                          darkMode
+                                            ? 'bg-white/[0.05] text-slate-200'
+                                            : 'bg-white text-slate-800 shadow-2xs'
+                                        }`}
+                                        style={{ borderLeftColor: card.color || col.color }}
+                                      >
+                                        {card.title}
+                                      </div>
+                                    ))
+                                  )}
+                                  {colCards.length > 2 && (
+                                    <div className={`text-[9px] font-mono opacity-65 pl-1`}>
+                                      +{colCards.length - 2} more
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Interactive Board Items List matching the Tasks Notification Feed */}
+                    {boardItemsAll.length === 0 ? (
+                      <div
+                        className={`px-4 py-5 text-center space-y-1.5 rounded-2xl border border-dashed ${
+                          darkMode ? 'border-white/10 text-slate-400' : 'border-slate-200 text-slate-500'
+                        }`}
+                      >
+                        <p className="text-xs font-semibold">Your board has no cards yet</p>
+                        <p className="text-[11px] opacity-80">
+                          Add cards inside the Dashboard Board widget and track or advance stages live here.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {activeCols.map((col) => {
+                          const colItems = boardItemsAll.filter((it) => it.columnId === col.id);
+                          if (colItems.length === 0) return null;
+                          return colItems.map((bItem) => {
+                            const accent = bItem.color || col.color;
+                            const checklistTotal = bItem.checklist?.length || 0;
+                            const checklistDone = bItem.checklist?.filter((ch) => ch.done).length || 0;
+                            const nextTarget = resolveBoardCompletionTarget(bItem, boardCols).targetColumn;
+                            return (
+                              <div
+                                key={`board-mock-row-${bItem.id}`}
+                                onClick={() => {
+                                  if (scheduleFeed?.onJumpToDashboard) {
+                                    scheduleFeed.onJumpToDashboard();
+                                    onClose();
+                                  }
+                                }}
+                                style={{
+                                  borderColor: `${accent}40`,
+                                }}
+                                className={`group rounded-2xl border px-3 py-2.5 flex items-center justify-between gap-2.5 transition cursor-pointer ${
+                                  darkMode
+                                    ? 'bg-white/[0.045] hover:bg-white/[0.08]'
+                                    : 'bg-white/85 hover:bg-white shadow-2xs'
+                                }`}
+                              >
+                                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                  <span
+                                    className="w-1 self-stretch rounded-full shrink-0 my-0.5"
+                                    style={{ backgroundColor: accent }}
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <p className={`text-xs font-bold truncate ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
+                                        {bItem.title}
+                                      </p>
+                                      <span
+                                        className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-md border shrink-0"
+                                        style={{
+                                          borderColor: `${col.color}55`,
+                                          backgroundColor: `${col.color}18`,
+                                          color: col.color,
+                                        }}
+                                      >
+                                        {col.title}
+                                      </span>
+                                    </div>
+                                    {(bItem.notes || checklistTotal > 0) && (
+                                      <p className={`text-[10.5px] mt-0.5 truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                                        {checklistTotal > 0 ? `Checklist ${checklistDone}/${checklistTotal}` : ''}
+                                        {checklistTotal > 0 && bItem.notes ? ' · ' : ''}
+                                        {bItem.notes || ''}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {nextTarget && scheduleFeed?.onAdvanceBoardItem && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      scheduleFeed.onAdvanceBoardItem?.(bItem.id);
+                                    }}
+                                    className={`px-2 py-1 rounded-xl border text-[10px] font-semibold flex items-center gap-1 shrink-0 transition cursor-pointer ${
+                                      darkMode
+                                        ? 'bg-white/[0.06] border-white/12 text-slate-200 hover:bg-white/14'
+                                        : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                                    }`}
+                                    title={`Move card to ${nextTarget.title}`}
+                                  >
+                                    <ArrowRightCircle className="w-3 h-3" style={{ color: nextTarget.color }} />
+                                    <span className="truncate max-w-[78px]">{nextTarget.title}</span>
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          });
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })() : activeList.length === 0 ? (
                 <div
                   className={`px-4 py-8 text-center space-y-2 ${
                     darkMode ? 'text-slate-400' : 'text-slate-500'

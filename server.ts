@@ -3278,6 +3278,247 @@ app.post('/api/gemini/faq', async (req, res) => {
   }
 });
 
+// Structured Roadmap.sh-Style Mindmap Generator Endpoint
+app.post('/api/gemini/mindmap', async (req, res) => {
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      sources?: unknown;
+      title?: unknown;
+      model?: unknown;
+    };
+
+    const rawSources = Array.isArray(body.sources) ? body.sources : [];
+    if (rawSources.length === 0) {
+      return res.status(400).json({ error: 'At least one active source is required to generate a Mindmap.' });
+    }
+
+    const titleBase =
+      typeof body.title === 'string' && body.title.trim()
+        ? body.title.trim().slice(0, 100)
+        : 'Research Workspace';
+
+    const apiKey = resolveApiKey(req);
+    if (!apiKey) {
+      return res.status(401).json({ error: 'Gemini API key is missing.' });
+    }
+
+    const boundedSources = rawSources.slice(0, 120);
+    const maxSourceChars = 190_000;
+    let totalChars = 0;
+    const sourceChunks: string[] = [];
+    for (let idx = 0; idx < boundedSources.length; idx++) {
+      const s = boundedSources[idx] as { title?: unknown; content?: unknown };
+      const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 200);
+      const remaining = Math.max(0, maxSourceChars - totalChars);
+      if (remaining === 0) break;
+      const leftCount = Math.max(1, boundedSources.length - idx);
+      const fairSlice = Math.max(2500, Math.floor(remaining / leftCount));
+      const rawStr = String(s?.content || '');
+      const sContent = rawStr.length <= fairSlice ? rawStr : rawStr.slice(0, fairSlice);
+      totalChars += sContent.length;
+      sourceChunks.push(`[Source ${idx + 1}: ${sTitle}]\n${sContent}`);
+    }
+    const combinedSources = sourceChunks.join('\n\n');
+
+    const mindmapPrompt =
+      `Build a clean, roadmap.sh-style hierarchical Mindmap JSON organizing ALL key themes, modules, concepts, and subtopics across these ${boundedSources.length} source(s) for "${titleBase}".\n` +
+      `STRICT DESIGN RULES:\n` +
+      `1. "title": Clear mindmap title (e.g. "${titleBase} — Concept Roadmap").\n` +
+      `2. "rootLabel": Short 2-5 word core subject anchor.\n` +
+      `3. "tracks": 4 to 7 sequential major milestone tracks spanning all sources cleanly.\n` +
+      `   - Each track has a crisp "title" (2-5 words, NO numbering prefix) and 2 to 5 core "nodes".\n` +
+      `   - Each node has a concise "label" (2-6 words max, readable card text) and optional "children" (1 to 4 concise leaf subtopics, 2-5 words each).\n` +
+      `4. Merge duplicates cleanly across sources and maintain logical progression from foundations -> mechanisms -> applications.\n` +
+      `5. Return strictly valid JSON matching the schema.\n\nSOURCES:\n${combinedSources}`;
+
+    const mindmapSystemInstruction =
+      'You are an information architect specializing in clean roadmap.sh knowledge maps. Output strictly valid JSON adhering to the schema with crisp, scannable labels (no verbose paragraphs inside node labels) covering all source themes.';
+
+    const interactionsSchema = {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        rootLabel: { type: 'string' },
+        tracks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              nodes: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    children: {
+                      type: 'array',
+                      items: { type: 'string' },
+                    },
+                  },
+                  required: ['label'],
+                },
+              },
+            },
+            required: ['title', 'nodes'],
+          },
+        },
+      },
+      required: ['title', 'rootLabel', 'tracks'],
+    };
+
+    const legacySchema = {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING },
+        rootLabel: { type: Type.STRING },
+        tracks: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              nodes: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    label: { type: Type.STRING },
+                    children: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  },
+                  required: ['label'],
+                },
+              },
+            },
+            required: ['title', 'nodes'],
+          },
+        },
+      },
+      required: ['title', 'rootLabel', 'tracks'],
+    };
+
+    const requestedModel = typeof body.model === 'string' ? body.model : 'gemini-helium';
+    const primaryModel = mapServerModel(requestedModel);
+    const candidateModels = buildServerCandidateModels(primaryModel);
+
+    let rawText = '';
+    let modelUsed = primaryModel;
+
+    if (vertexKeyCache.get(apiKey) === 'aiplatform') {
+      const vxRes = await callVertexExpressRest(
+        apiKey,
+        candidateModels[0] || primaryModel,
+        mindmapPrompt,
+        {
+          systemInstruction: mindmapSystemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: legacySchema,
+          thinkingConfig: { thinkingLevel: 'LOW' },
+        },
+        {
+          candidateModels,
+          timeoutMs: 95_000,
+          overallBudgetMs: 145_000,
+        }
+      );
+      rawText = vxRes.text;
+      modelUsed = vxRes.modelUsed;
+    } else {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      let interactionText = '';
+      for (const candidate of candidateModels.slice(0, 3)) {
+        try {
+          const interaction: any = await withAttemptTimeout(
+            ai.interactions.create({
+              model: candidate,
+              input: mindmapPrompt,
+              system_instruction: mindmapSystemInstruction,
+              store: false,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: interactionsSchema,
+              },
+            } as any),
+            85_000,
+            `Mindmap (${candidate})`
+          );
+          if (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) {
+            interactionText = interaction.output_text.trim();
+            modelUsed = candidate;
+            break;
+          }
+        } catch (err: any) {
+          const msg = String(err?.message || '');
+          const status = Number(err?.status || err?.code || 0) || undefined;
+          if (isAuthErrorStatus(status, msg)) {
+            throw err;
+          }
+        }
+      }
+
+      if (interactionText) {
+        rawText = interactionText;
+      } else {
+        const fallback = await generateWithModelFallback(
+          ai,
+          candidateModels[0] || primaryModel,
+          mindmapPrompt,
+          {
+            systemInstruction: mindmapSystemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: legacySchema,
+          },
+          {
+            candidateModels,
+            perAttemptTimeoutMs: 95_000,
+            overallBudgetMs: 145_000,
+            thinkingLevelOverride: ThinkingLevel.LOW,
+          }
+        );
+        rawText = (fallback.response.text || '').trim();
+        modelUsed = fallback.modelUsed;
+      }
+    }
+
+    const stripped = rawText
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    let outline: Record<string, any> | null = null;
+    try {
+      outline = JSON.parse(stripped);
+    } catch {
+      const m = stripped.match(/\{[\s\S]*\}/);
+      if (m) {
+        try {
+          outline = JSON.parse(m[0]);
+        } catch {
+          outline = null;
+        }
+      }
+    }
+
+    if (!outline || !Array.isArray(outline.tracks) || outline.tracks.length === 0) {
+      return res.status(502).json({ error: 'The model did not return a valid Mindmap outline. Please try again.' });
+    }
+
+    return res.json({
+      outline,
+      modelUsed,
+    });
+  } catch (err: unknown) {
+    const errorMessage = safeErrorMessage(err, 'Failed to generate Mindmap');
+    console.error('Mindmap Error:', errorMessage);
+    return res.status(500).json({ error: errorMessage });
+  }
+});
+
 // Exam Schedule Photo Decoder Endpoint (Multimodal Gemini Vision -> Structured JSON)
 app.post('/api/gemini/decode-exam-schedule', async (req, res) => {
   try {

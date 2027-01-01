@@ -1698,8 +1698,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const isEnlarged = isVerticallyMaximized || isWidthResized;
   const isOpenInOneNote = isOpen && !hidden && isDesktop && isOneNoteVisible;
   const isDockedInOneNote = isOpenInOneNote && isEnlarged;
+  // On mobile (< 768px), Eclipse permanently resides in the top utility slot and cannot be hidden/tucked.
+  const effectiveIsTucked = isDesktop ? isTucked : false;
 
   const toggleTucked = (next: boolean) => {
+    if (next && !isDesktop) {
+      return;
+    }
     if (next) {
       if (isOpen) {
         saveCurrentEclipseScrollNow(activeWsKey);
@@ -4220,7 +4225,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   // Live lightweight tick ONLY when minimized and an active timer, stopwatch preview, alarm, or reminder is running
   useEffect(() => {
-    if (isOpen || isTucked) return;
+    if (isOpen || effectiveIsTucked) return;
     if (
       dueReminders.length === 0 &&
       scheduledReminders.length === 0 &&
@@ -4240,7 +4245,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     return () => window.clearInterval(id);
   }, [
     isOpen,
-    isTucked,
+    effectiveIsTucked,
     dueReminders.length,
     scheduledReminders.length,
     hasAnyClockActivity,
@@ -4576,7 +4581,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       return;
     }
     if (
-      isTucked ||
+      effectiveIsTucked ||
       !showMinimizedGlimpse ||
       isLoading ||
       isGlimpseHovered ||
@@ -4599,7 +4604,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     return () => window.clearTimeout(timerId);
   }, [
     isOpen,
-    isTucked,
+    effectiveIsTucked,
     showMinimizedGlimpse,
     isLoading,
     isGlimpseHovered,
@@ -4622,7 +4627,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     lastGlimpseWidthModeRef.current = activeMinimizedClockPopup ? 'clock' : 'text';
   }
   useLayoutEffect(() => {
-    if (isOpen || isTucked) {
+    if (isOpen || effectiveIsTucked) {
       prevGlimpseVisibleRef.current = false;
       setIsGlimpseRetracting(false);
       return;
@@ -4637,7 +4642,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       setIsGlimpseRetracting(false);
     }
     prevGlimpseVisibleRef.current = showMinimizedGlimpse;
-  }, [showMinimizedGlimpse, isOpen, isTucked]);
+  }, [showMinimizedGlimpse, isOpen, effectiveIsTucked]);
 
   const isGlimpseShellExpanded = showMinimizedGlimpse || isGlimpseRetracting;
   const effectiveGlimpseIsClock = showMinimizedGlimpse
@@ -4701,7 +4706,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         willChange: hidden ? 'opacity, transform' : 'auto',
       }}
       className={`fixed ${
-        isTucked && !isOpen && !isDesktop
+        effectiveIsTucked && !isOpen && !isDesktop
           ? 'top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-0'
           : isDesktop && isOneNoteVisible
           ? 'top-[calc(0.75rem+env(safe-area-inset-top,0px))] right-3 md:top-auto md:bottom-[14px] md:right-[14px]'
@@ -4716,8 +4721,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       <LiquidGlassSvgFilter />
 
       <AnimatePresence mode="wait" initial={false}>
-        {/* Tucked Edge Reveal Tab (when hidden via arrow — anchored flush to right edge without shifting parent container on desktop) */}
-        {!isOpen && isTucked ? (
+        {/* Tucked Edge Reveal Tab (desktop only; Eclipse cannot be hidden on mobile) */}
+        {!isOpen && effectiveIsTucked ? (
           <motion.button
             ref={bindTuckedTabRef}
             key="gemini-tucked-tab"
@@ -5255,41 +5260,43 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               )}
             </AnimatePresence>
 
-            {/* Trailing Utility Control (Hide-to-Edge Arrow) */}
-            <div
-              className={
-                isGlimpseShellExpanded
-                  ? `absolute right-1.5 top-2.5 md:top-auto z-20 flex items-center gap-0.5 ${
-                      showQuickActionBar ? 'md:bottom-[44px]' : 'md:bottom-2.5'
-                    }`
-                  : 'relative z-10 flex items-stretch'
-              }
-            >
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleTucked(true);
-                }}
-                className={`flex items-center justify-center transition-colors cursor-pointer group/hide ${
-                  showMinimizedGlimpse
-                    ? `p-1.5 rounded-lg ${
-                        darkMode
-                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-900/[0.06]'
+            {/* Trailing Utility Control (Hide-to-Edge Arrow — desktop only; non-hidable on mobile) */}
+            {isDesktop && (
+              <div
+                className={
+                  isGlimpseShellExpanded
+                    ? `absolute right-1.5 top-2.5 md:top-auto z-20 flex items-center gap-0.5 ${
+                        showQuickActionBar ? 'md:bottom-[44px]' : 'md:bottom-2.5'
                       }`
-                    : `px-1.5 md:px-2 border-l ${
-                        darkMode
-                          ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
-                          : 'border-slate-300/70 text-slate-500 hover:text-slate-900 hover:bg-slate-900/5'
-                      }`
-                }`}
-                title={`Hide ${eclipseName} Assistant`}
-                aria-label={`Hide ${eclipseName} Assistant`}
+                    : 'relative z-10 flex items-stretch'
+                }
               >
-                <ChevronRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover/hide:translate-x-0.5" />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleTucked(true);
+                  }}
+                  className={`flex items-center justify-center transition-colors cursor-pointer group/hide ${
+                    showMinimizedGlimpse
+                      ? `p-1.5 rounded-lg ${
+                          darkMode
+                            ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                            : 'text-slate-500 hover:text-slate-900 hover:bg-slate-900/[0.06]'
+                        }`
+                      : `px-1.5 md:px-2 border-l ${
+                          darkMode
+                            ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
+                            : 'border-slate-300/70 text-slate-500 hover:text-slate-900 hover:bg-slate-900/5'
+                        }`
+                  }`}
+                  title={`Hide ${eclipseName} Assistant`}
+                  aria-label={`Hide ${eclipseName} Assistant`}
+                >
+                  <ChevronRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover/hide:translate-x-0.5" />
+                </button>
+              </div>
+            )}
           </motion.div>
         ) : (
           /* Floating / Split-Docked Chat Window (silky GPU origin-anchored spring matching pre-clock feel) */
@@ -5695,24 +5702,26 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       </AnimatePresence>
                     </motion.button>
                   )}
-                  <motion.button
-                    whileHover={{ scale: 1.12 }}
-                    whileTap={{ scale: 0.9 }}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleTucked(true);
-                    }}
-                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                      darkMode
-                        ? 'hover:bg-white/10 hover:text-white text-slate-300'
-                        : 'hover:bg-slate-200/80 hover:text-slate-900 text-slate-600'
-                    }`}
-                    title={`Hide ${eclipseName} to edge`}
-                    aria-label={`Hide ${eclipseName} to edge`}
-                  >
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </motion.button>
+                  {isDesktop && (
+                    <motion.button
+                      whileHover={{ scale: 1.12 }}
+                      whileTap={{ scale: 0.9 }}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleTucked(true);
+                      }}
+                      className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                        darkMode
+                          ? 'hover:bg-white/10 hover:text-white text-slate-300'
+                          : 'hover:bg-slate-200/80 hover:text-slate-900 text-slate-600'
+                      }`}
+                      title={`Hide ${eclipseName} to edge`}
+                      aria-label={`Hide ${eclipseName} to edge`}
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </motion.button>
+                  )}
                   <motion.button
                     whileHover={{ scale: 1.15 }}
                     whileTap={{ scale: 0.9 }}

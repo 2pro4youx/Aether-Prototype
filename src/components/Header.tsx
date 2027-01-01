@@ -936,51 +936,6 @@ export const Header: React.FC<HeaderProps> = React.memo(({
               )}
             </AnimatePresence>
 
-            {/* Mobile Command Palette Button (left of floating Settings) */}
-            {onOpenCommandPalette && (
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.06 }}
-                whileTap={{ scale: 0.92 }}
-                transition={{ type: 'spring', stiffness: 520, damping: 32 }}
-                onClick={() => onOpenCommandPalette('search')}
-                style={
-                  isCommandPaletteOpen
-                    ? {
-                        backgroundColor: `${activePalette.primary}30`,
-                        borderColor: `${activePalette.primary}80`,
-                        color: darkMode ? '#ffffff' : activePalette.primary,
-                        boxShadow: `0 8px 24px -4px ${activePalette.primary}55`,
-                      }
-                    : {
-                        borderColor: darkMode ? 'rgba(255,255,255,0.18)' : 'rgba(148,163,184,0.4)',
-                      }
-                }
-                className={`md:hidden fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] right-[4.25rem] z-40 w-11 h-11 rounded-2xl border backdrop-blur-2xl shadow-xl flex items-center justify-center transition-colors cursor-pointer ${
-                  isCommandPaletteOpen
-                    ? ''
-                    : darkMode
-                    ? 'bg-slate-950/88 text-slate-100 shadow-black/50'
-                    : 'bg-white/92 text-slate-700 shadow-slate-400/25'
-                }`}
-                aria-label="Open Command Palette"
-                aria-expanded={isCommandPaletteOpen}
-                title="Command Palette & Quick Jump"
-              >
-                <motion.span
-                  animate={
-                    isCommandPaletteOpen
-                      ? { scale: 1.1, rotate: -10 }
-                      : { scale: 1, rotate: 0 }
-                  }
-                  transition={{ type: 'spring', stiffness: 500, damping: 30 }}
-                  className="flex items-center justify-center pointer-events-none"
-                >
-                  <Search className="w-5 h-5" />
-                </motion.span>
-              </motion.button>
-            )}
-
             {/* Floating Settings Button (replaces mobile top header; click again to return to previous view) */}
             <button
               type="button"

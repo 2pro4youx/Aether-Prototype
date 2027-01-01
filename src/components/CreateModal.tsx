@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
-  FileText,
+  Code2,
   FolderGit2,
   Folder,
   Star,
@@ -22,6 +22,7 @@ import { ColorPalette } from '../types';
 import { LiquidGlassSvgFilter } from './LiquidGlassFilter';
 
 export type CreationItemType =
+  | 'ide'
   | 'note'
   | 'project'
   | 'notebook'
@@ -209,16 +210,16 @@ export const CreateModal: React.FC<CreateModalProps> = ({
       inDevelopment: false,
     },
     {
-      type: 'note' as const,
-      title: 'Quick Atomic Note',
+      type: 'ide' as const,
+      title: 'Open IDE',
       description:
-        'Fast markdown scratchpad for capturing lecture insights, spontaneous thoughts, or exam formulas.',
-      icon: FileText,
-      badge: 'In Development',
-      gradient: 'from-slate-500/10 to-slate-600/10',
-      border: 'border-white/10',
-      iconColor: 'text-slate-400',
-      inDevelopment: true,
+        'Aether Liquid Glass VS Code editor with live two-way sync to Aether-Note code blocks and integrated PTY terminal.',
+      icon: Code2,
+      badge: 'VS Code Sync',
+      gradient: 'from-sky-500/20 to-cyan-500/20',
+      border: 'border-sky-500/40',
+      iconColor: 'text-sky-400',
+      inDevelopment: false,
     },
     {
       type: 'project' as const,
@@ -488,6 +489,10 @@ export const CreateModal: React.FC<CreateModalProps> = ({
                                   ? darkMode
                                     ? 'linear-gradient(145deg, rgba(245, 158, 11, 0.16) 0%, rgba(30, 41, 66, 0.48) 55%, rgba(220, 38, 38, 0.14) 100%)'
                                     : 'linear-gradient(145deg, rgba(255, 255, 255, 0.78) 0%, rgba(254, 243, 199, 0.52) 60%, rgba(254, 226, 226, 0.42) 100%)'
+                                  : opt.type === 'ide'
+                                  ? darkMode
+                                    ? 'linear-gradient(145deg, rgba(56, 189, 248, 0.16) 0%, rgba(30, 41, 66, 0.48) 55%, rgba(34, 211, 238, 0.14) 100%)'
+                                    : 'linear-gradient(145deg, rgba(255, 255, 255, 0.80) 0%, rgba(224, 242, 254, 0.58) 60%, rgba(207, 250, 254, 0.46) 100%)'
                                   : darkMode
                                   ? 'linear-gradient(145deg, rgba(168, 85, 247, 0.16) 0%, rgba(30, 41, 66, 0.48) 55%, rgba(99, 102, 241, 0.15) 100%)'
                                   : 'linear-gradient(145deg, rgba(255, 255, 255, 0.78) 0%, rgba(243, 232, 255, 0.55) 60%, rgba(224, 231, 255, 0.44) 100%)',
@@ -569,9 +574,9 @@ export const CreateModal: React.FC<CreateModalProps> = ({
                       ) : (
                         <div
                           className="relative z-10 pt-1.5 sm:pt-2 flex items-center justify-between text-xs font-semibold"
-                          style={{ color: primaryColor }}
+                          style={{ color: opt.type === 'ide' ? '#38bdf8' : primaryColor }}
                         >
-                          <span>Configure & Create</span>
+                          <span>{opt.type === 'ide' ? 'Launch Live IDE' : 'Configure & Create'}</span>
                           <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                         </div>
                       )}

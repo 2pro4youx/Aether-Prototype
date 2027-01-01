@@ -3,6 +3,7 @@
 // In-memory cache for zero-latency reads + debounced localStorage persistence.
 // ============================================================================
 
+import type { DiagramData } from '../types';
 import type { SourceFaqSession } from '../types/faq';
 
 export type OneNoteReadScope =
@@ -28,6 +29,7 @@ export type StudioGeneratorKind =
   | 'study_guide'
   | 'briefing_doc'
   | 'faq'
+  | 'mindmap'
   | 'audio_overview'
   | 'topics_covered'
   | 'module_notes';
@@ -46,6 +48,7 @@ export interface SavedStudioGeneratedItem {
   hasPdf?: boolean;
   modelUsed?: string;
   faqSession?: SourceFaqSession;
+  diagramData?: DiagramData;
 }
 
 export interface NotebookLMViewMemory {

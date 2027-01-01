@@ -43,16 +43,20 @@ import {
   Globe,
   Camera,
   Layers,
+  Network,
+  Code2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
-import { NotebookSource, ColorPalette, ChatAttachment, OneNoteNotebook } from '../types';
+import { NotebookSource, ColorPalette, ChatAttachment, OneNoteNotebook, DiagramData } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { DiagramBlock } from './DiagramBlock';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { ModeToggleButton, ModeStateIcon } from './ModeToggleButton';
 import { VoiceMicWaveformButton } from './VoiceMicWaveformButton';
-import { callGeminiChat, synthesizeStudyDocument, generateInteractiveSourceFaq, AVAILABLE_GEMINI_MODELS, getActiveGeminiApiKey, isAbortError } from '../utils/geminiClient';
+import { callGeminiChat, synthesizeStudyDocument, generateInteractiveSourceFaq, generateMindmapDiagram, AVAILABLE_GEMINI_MODELS, getActiveGeminiApiKey, isAbortError } from '../utils/geminiClient';
+import { mindmapToMarkdown } from '../utils/mindmapLayout';
 import type { SourceFaqConfig, SourceFaqSession } from '../types/faq';
 import { SourceFaqModal } from './SourceFaqModal';
 import { processAiMediaDirectives, buildTextPdfAttachment } from '../utils/aiMediaOutput';
@@ -158,6 +162,7 @@ interface NotebookLMViewProps {
   hasGeminiApiKey?: boolean;
   onOpenSettings?: () => void;
   onSelectStudioSurface?: (surface: 'gemini' | 'notebooklm' | 'onenote') => void;
+  onOpenIde?: (blockId?: string) => void;
 }
 
 export interface ChatMessage {
@@ -642,6 +647,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   hasGeminiApiKey = true,
   onOpenSettings,
   onSelectStudioSurface,
+  onOpenIde,
 }) => {
   const [sourceArchivingDisabled] = useSourceArchivingDisabled();
   const initialWsMem = getWorkspaceViewMemory(workspaceId).notebookLM;
@@ -1011,10 +1017,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   }, [isLoading, scrollToBottom, scrollToElementTop]);
 
   const [studioOutput, setStudioOutput] = useState<{
+    savedItemId?: string;
     title: string;
     content: string;
     type?: StudioGeneratorKind;
     pdfAttachment?: ChatAttachment | null;
+    diagramData?: DiagramData;
   } | null>(null);
   const [faqModalState, setFaqModalState] = useState<{
     isOpen: boolean;
@@ -2499,12 +2507,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         module_notes: 'Unified Essential Notes & Synthesized Curriculum',
         topics_covered: 'Complete Source Topic Audit & Conceptual Map',
         faq: 'Essential Source Q&A & Conceptual Compendium',
+        mindmap: 'Structured Roadmap & Hierarchical Concept Mindmap',
         audio_overview: 'Audio Overview Discussion Script',
       };
       const kind: StudioGeneratorKind = item.type || 'briefing_doc';
       const cleanedTitle =
         item.title
-          .replace(/\s*-\s*(BRIEFING DOC|STUDY GUIDE|ESSENTIAL NOTES|TOPICS COVERED|FAQ|AUDIO OVERVIEW)$/i, '')
+          .replace(/\s*-\s*(BRIEFING DOC|STUDY GUIDE|ESSENTIAL NOTES|TOPICS COVERED|FAQ|MINDMAP|AUDIO OVERVIEW)$/i, '')
           .replace(/\.(pdf|docx?|pptx?|xlsx?|txt|md|csv)$/i, '')
           .trim() || 'Reference Briefing';
       const wordCount = item.content.trim().split(/\s+/).filter(Boolean).length;
@@ -2611,6 +2620,48 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         studioSourceBudget
       ).packedSources;
       const sourceNames = effectiveGroundingSources.map((s) => s.title);
+
+      if (type === 'mindmap') {
+        setSynthesisProgressLabel('Mapping clean Roadmap Mindmap...');
+        const mapData = await generateMindmapDiagram({
+          sources: packedStudioSources,
+          title: workspaceName?.trim() || effectiveGroundingSources[0]?.title || 'Concept Roadmap',
+          model: selectedModel,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
+        const savedId = `studio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const newSavedItem: SavedStudioGeneratedItem = {
+          id: savedId,
+          type: 'mindmap',
+          title: mapData.title,
+          content: mapData.content,
+          diagramData: mapData.diagramData,
+          createdAt: Date.now(),
+          sourceCount: effectiveGroundingSources.length,
+          sourceNames: sourceNames.slice(0, 8),
+          hasPdf: false,
+          modelUsed: mapData.modelUsed || activeModelObj.name,
+        };
+
+        setSavedStudioItems((prev) => {
+          const next = [newSavedItem, ...prev].slice(0, 18);
+          patchNotebookLMViewMemory(workspaceId, { savedStudioItems: next });
+          return next;
+        });
+
+        setStudioOutput({
+          savedItemId: savedId,
+          title: mapData.title,
+          content: mapData.content,
+          type: 'mindmap',
+          diagramData: mapData.diagramData,
+          pdfAttachment: null,
+        });
+        return;
+      }
+
       const data = await synthesizeStudyDocument({
         type,
         sources: packedStudioSources,
@@ -2634,8 +2685,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             })
           : null;
 
+      const savedId = `studio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const newSavedItem: SavedStudioGeneratedItem = {
-        id: `studio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: savedId,
         type,
         ...(effectiveWeightage ? { weightage: effectiveWeightage } : {}),
         title: data.title,
@@ -2654,6 +2706,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       });
 
       setStudioOutput({
+        savedItemId: savedId,
         title: data.title,
         content: data.content,
         type,
@@ -4595,6 +4648,79 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   </div>
                 </button>
 
+                {/* Mindmap (Roadmap.sh Clean Interactive Diagram) */}
+                <button
+                  disabled={isSynthesizing || !canUseAi}
+                  title={
+                    !isOnline
+                      ? 'Offline — Studio Generators require an internet connection'
+                      : !effectiveHasApiKey
+                      ? 'Add a Gemini API key in Settings to generate Mindmaps'
+                      : 'Generate a clean, non-overlapping Roadmap.sh interactive Mindmap diagram from active sources'
+                  }
+                  onClick={() => handleStudioAction('mindmap')}
+                  className="w-full p-2.5 rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-indigo-400/50 flex flex-col items-start gap-1.5 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <div className="w-full flex items-center justify-between gap-1.5">
+                    <div className="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-400 group-hover:scale-105 transition-transform shrink-0">
+                      <Network className="w-3.5 h-3.5" />
+                    </div>
+                  </div>
+                  <div className="min-w-0 w-full">
+                    <p
+                      className={`font-bold text-[11.5px] leading-tight truncate ${
+                        darkMode ? 'text-slate-100 group-hover:text-indigo-300' : 'text-slate-900 group-hover:text-indigo-600'
+                      } transition-colors`}
+                    >
+                      Mindmap
+                    </p>
+                    <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                      Roadmap hierarchy
+                    </p>
+                  </div>
+                </button>
+
+                {/* Open IDE (Live Synced with Aether-Note Code Blocks) */}
+                <button
+                  type="button"
+                  title="Open Aether VS Code IDE with live sync to Aether-Note code blocks and integrated PTY terminal"
+                  onClick={() => {
+                    if (onOpenIde) {
+                      onOpenIde();
+                    } else if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new CustomEvent('aether-open-ide'));
+                    }
+                  }}
+                  className="w-full p-2.5 rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-sky-400/50 flex flex-col items-start gap-1.5 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98]"
+                >
+                  <div className="w-full flex items-center justify-between gap-1.5">
+                    <div className="p-1.5 rounded-lg bg-sky-500/15 text-sky-400 group-hover:scale-105 transition-transform shrink-0">
+                      <Code2 className="w-3.5 h-3.5" />
+                    </div>
+                    <span
+                      className={`text-[8px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md border ${
+                        darkMode
+                          ? 'bg-sky-500/12 text-sky-300 border-sky-400/30'
+                          : 'bg-sky-50 text-sky-700 border-sky-300'
+                      }`}
+                    >
+                      Sync
+                    </span>
+                  </div>
+                  <div className="min-w-0 w-full">
+                    <p
+                      className={`font-bold text-[11.5px] leading-tight truncate ${
+                        darkMode ? 'text-slate-100 group-hover:text-sky-300' : 'text-slate-900 group-hover:text-sky-600'
+                      } transition-colors`}
+                    >
+                      Open IDE
+                    </p>
+                    <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                      VS Code &amp; PTY
+                    </p>
+                  </div>
+                </button>
+
                 {/* Audio Overview — Disabled (In Development) */}
                 <button
                   type="button"
@@ -4651,6 +4777,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                             ? 'Study Guide'
                             : activeSynthesisKind === 'topics_covered'
                             ? 'Topics Covered'
+                            : activeSynthesisKind === 'mindmap'
+                            ? 'Mindmap'
                             : 'document'
                         }...`}
                     </span>
@@ -4741,6 +4869,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       study_guide: { label: 'Study Guide', color: 'text-rose-400', bg: 'bg-rose-500/15' },
                       topics_covered: { label: 'Topics Covered', color: 'text-emerald-400', bg: 'bg-emerald-500/15' },
                       faq: { label: 'Source FAQ', color: 'text-purple-400', bg: 'bg-purple-500/15' },
+                      mindmap: { label: 'Mindmap', color: 'text-indigo-400', bg: 'bg-indigo-500/15' },
                       audio_overview: { label: 'Audio', color: 'text-amber-400', bg: 'bg-amber-500/15' },
                     };
                     const meta = kindMeta[item.type] || kindMeta.briefing_doc;
@@ -4774,9 +4903,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                                 ? buildPdfForStudioItem(item)
                                 : null;
                               setStudioOutput({
+                                savedItemId: item.id,
                                 title: item.title,
                                 content: item.content,
                                 type: item.type,
+                                diagramData: item.diagramData,
                                 pdfAttachment: pdfAtt,
                               });
                             }}
@@ -4845,9 +4976,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                                 ? buildPdfForStudioItem(item)
                                 : null;
                               setStudioOutput({
+                                savedItemId: item.id,
                                 title: item.title,
                                 content: item.content,
                                 type: item.type,
+                                diagramData: item.diagramData,
                                 pdfAttachment: pdfAtt,
                               });
                             }}
@@ -5086,7 +5219,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className={`liquid-glass rounded-2xl p-6 border w-full max-w-2xl shadow-2xl space-y-4 max-h-[85vh] flex flex-col transform transition-all duration-300 animate-in zoom-in-95 ${
+              className={`liquid-glass rounded-2xl p-6 border w-full ${
+                studioOutput.diagramData ? 'max-w-5xl' : 'max-w-2xl'
+              } shadow-2xl space-y-4 max-h-[88vh] flex flex-col transform transition-all duration-300 animate-in zoom-in-95 ${
                 darkMode ? 'bg-slate-900/95 border-white/20 text-slate-100' : 'bg-white/95 border-slate-200 text-slate-900'
               }`}
             >
@@ -5108,10 +5243,41 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 </button>
               </div>
               <div
-                className={`flex-1 overflow-y-auto text-xs sm:text-sm leading-relaxed font-sans pr-2 no-scrollbar ${
+                className={`flex-1 overflow-y-auto text-xs sm:text-sm leading-relaxed font-sans pr-2 no-scrollbar space-y-4 ${
                   darkMode ? 'text-slate-200' : 'text-slate-800'
                 }`}
               >
+                {studioOutput.diagramData && (
+                  <DiagramBlock
+                    blockId={studioOutput.savedItemId || 'studio-mindmap-diagram'}
+                    data={studioOutput.diagramData}
+                    darkMode={darkMode}
+                    accentColor={activePalette.primary}
+                    onChange={(nextDiagram) => {
+                      const nextMarkdown = mindmapToMarkdown(nextDiagram);
+                      setStudioOutput((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              diagramData: nextDiagram,
+                              content: nextMarkdown,
+                            }
+                          : prev
+                      );
+                      if (studioOutput.savedItemId) {
+                        setSavedStudioItems((prev) => {
+                          const updated = prev.map((it) =>
+                            it.id === studioOutput.savedItemId
+                              ? { ...it, diagramData: nextDiagram, content: nextMarkdown }
+                              : it
+                          );
+                          patchNotebookLMViewMemory(workspaceId, { savedStudioItems: updated });
+                          return updated;
+                        });
+                      }
+                    }}
+                  />
+                )}
                 <MarkdownRenderer
                   content={linkifyTaggedSourcesInMarkdown(studioOutput.content, sources)}
                   darkMode={darkMode}

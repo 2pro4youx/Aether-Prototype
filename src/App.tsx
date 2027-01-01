@@ -105,6 +105,7 @@ import {
   applyBoardPresetToState,
   normalizeBoardState,
   mergeBoardStates,
+  resolveBoardCompletionTarget,
 } from './utils/boardState';
 import {
   syncSingleTaskIntoTimetable,
@@ -190,6 +191,7 @@ const loadLibraryView = () => import('./components/LibraryView').then((m) => ({ 
 const loadAnalyticsView = () => import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView }));
 const loadSettingsView = () => import('./components/SettingsView').then((m) => ({ default: m.SettingsView }));
 const loadFloatingGeminiChat = () => import('./components/FloatingGeminiChat').then((m) => ({ default: m.FloatingGeminiChat }));
+const loadAetherIdeModal = () => import('./components/AetherIdeModal').then((m) => ({ default: m.AetherIdeModal }));
 
 const NotebookLMView = lazy(loadNotebookLMView);
 const OneNoteWorkspace = lazy(loadOneNoteWorkspace);
@@ -198,6 +200,7 @@ const LibraryView = lazy(loadLibraryView);
 const AnalyticsView = lazy(loadAnalyticsView);
 const SettingsView = lazy(loadSettingsView);
 const FloatingGeminiChat = lazy(loadFloatingGeminiChat);
+const AetherIdeModal = lazy(loadAetherIdeModal);
 
 import { SmoothCursor } from './components/SmoothCursor';
 import { NightcoreMouseController } from './components/NightcoreMouseController';
@@ -688,6 +691,17 @@ export default function App() {
   } | null>(null);
 
   const [lowEndMode, setLowEndMode] = useLowEndMode();
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
   const [isOneNoteOpen, setIsOneNoteOpen] = useState(false);
   const [isGeminiWorkspaceOpen, setIsGeminiWorkspaceOpen] = useState(false);
   const [isMobileEclipseOpen, setIsMobileEclipseOpen] = useState(false);
@@ -8581,6 +8595,119 @@ export default function App() {
     logAudit('Item Opened', `Accessed library asset "${item.title}"`, 'system');
   };
 
+  const [ideModalState, setIdeModalState] = useState<{
+    isOpen: boolean;
+    blockId?: string | null;
+  }>({ isOpen: false, blockId: null });
+
+  const handleOpenIde = useCallback((blockId?: string | null) => {
+    setIdeModalState({ isOpen: true, blockId: blockId ?? null });
+  }, []);
+
+  useEffect(() => {
+    const onOpenIdeEvent = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ blockId?: string }>).detail;
+      handleOpenIde(detail?.blockId ?? null);
+    };
+    window.addEventListener('aether-open-ide', onOpenIdeEvent);
+    return () => window.removeEventListener('aether-open-ide', onOpenIdeEvent);
+  }, [handleOpenIde]);
+
+  const handleUpdateCodeBlockLive = useCallback(
+    (
+      workspaceId: string,
+      notebookId: string,
+      sectionId: string,
+      pageId: string,
+      blockId: string,
+      patch: { content?: string; language?: string }
+    ) => {
+      markWorkspaceDirty(workspaceId);
+      setWorkspaces((prev) =>
+        prev.map((ws) => {
+          if (ws.id !== workspaceId) return ws;
+          return {
+            ...ws,
+            updatedAt: 'Just now',
+            notebooks: (ws.notebooks || []).map((nb) => {
+              if (nb.id !== notebookId) return nb;
+              return {
+                ...nb,
+                sections: nb.sections.map((sec) => {
+                  if (sec.id !== sectionId) return sec;
+                  return {
+                    ...sec,
+                    pages: sec.pages.map((pg) => {
+                      if (pg.id !== pageId) return pg;
+                      return {
+                        ...pg,
+                        blocks: pg.blocks.map((blk) =>
+                          blk.id === blockId ? { ...blk, ...patch } : blk
+                        ),
+                      };
+                    }),
+                  };
+                }),
+              };
+            }),
+          };
+        })
+      );
+    },
+    [markWorkspaceDirty]
+  );
+
+  const handleCreateCodeBlockLive = useCallback(
+    (
+      workspaceId: string,
+      notebookId: string,
+      sectionId: string,
+      pageId: string,
+      options?: { language?: string; initialContent?: string }
+    ): string => {
+      const newBlockId = `b-ide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      markWorkspaceDirty(workspaceId);
+      setWorkspaces((prev) =>
+        prev.map((ws) => {
+          if (ws.id !== workspaceId) return ws;
+          return {
+            ...ws,
+            updatedAt: 'Just now',
+            notebooks: (ws.notebooks || []).map((nb) => {
+              if (nb.id !== notebookId) return nb;
+              return {
+                ...nb,
+                sections: nb.sections.map((sec) => {
+                  if (sec.id !== sectionId) return sec;
+                  return {
+                    ...sec,
+                    pages: sec.pages.map((pg) => {
+                      if (pg.id !== pageId) return pg;
+                      return {
+                        ...pg,
+                        blocks: [
+                          ...pg.blocks,
+                          {
+                            id: newBlockId,
+                            type: 'code' as const,
+                            language: options?.language || 'python',
+                            content: options?.initialContent ?? '',
+                          },
+                        ],
+                      };
+                    }),
+                  };
+                }),
+              };
+            }),
+          };
+        })
+      );
+      return newBlockId;
+    },
+    [markWorkspaceDirty]
+  );
+
   // Creation Studio router
   const handleCreateNewItem = useCallback(
     (
@@ -8591,14 +8718,16 @@ export default function App() {
         details?.targetFolder || createModalTargetFolder || 'Assorted Workspaces';
       const cleanName = details?.name?.trim() || undefined;
       const cleanDesc = details?.description?.trim() || undefined;
-      if (type === 'onenote') {
+      if (type === 'ide' || type === 'note') {
+        handleOpenIde(null);
+      } else if (type === 'onenote') {
         handleCreateNewWorkspace(targetFolder, cleanName, cleanDesc, 'onenote-only');
       } else if (type === 'notebook') {
         handleCreateNewWorkspace(targetFolder, cleanName, cleanDesc, 'full');
       }
       setCreateModalTargetFolder(null);
     },
-    [createModalTargetFolder, handleCreateNewWorkspace]
+    [createModalTargetFolder, handleCreateNewWorkspace, handleOpenIde]
   );
 
   // Export complete local + synced user snapshot (including all IndexedDB PDFs, docs & sources) as an encrypted .aet archive (API keys excluded)
@@ -13268,9 +13397,56 @@ export default function App() {
     [logAudit, markSliceDirty, handleUpdateDashboardCardsImmediate]
   );
 
+  const handleAdvanceBoardItemNotification = useCallback(
+    (itemId: string) => {
+      const advanceInState = (state: BoardState): { changed: boolean; next: BoardState } => {
+        const targetItem = state.items.find((it) => it.id === itemId);
+        if (!targetItem) return { changed: false, next: state };
+        const { targetColumn, source } = resolveBoardCompletionTarget(targetItem, state.columns);
+        if (!targetColumn || targetColumn.id === targetItem.columnId) {
+          return { changed: false, next: state };
+        }
+        const nextOrder = state.items.filter((it) => it.columnId === targetColumn.id).length;
+        const nextItems = state.items.map((it) => {
+          if (it.id !== itemId) return it;
+          const updated = { ...it, columnId: targetColumn.id, order: nextOrder };
+          if (source === 'task-link') {
+            delete updated.targetColumnId;
+          }
+          return updated;
+        });
+        logAudit('Board Card Moved', `Moved "${targetItem.title}" to ${targetColumn.title}`, 'task');
+        return {
+          changed: true,
+          next: normalizeBoardState({ columns: state.columns, items: nextItems }),
+        };
+      };
+
+      const primaryAttempt = advanceInState(boardStateRef.current);
+      if (primaryAttempt.changed) {
+        handleUpdateBoardStateImmediate(primaryAttempt.next);
+        return;
+      }
+
+      let touchedIsolated = false;
+      const nextCards = dashboardCardsRef.current.map((card) => {
+        if (card.type !== 'board' || !card.isolated || !card.boardState) return card;
+        const attempt = advanceInState(card.boardState);
+        if (!attempt.changed) return card;
+        touchedIsolated = true;
+        return { ...card, boardState: attempt.next };
+      });
+      if (touchedIsolated) {
+        handleUpdateDashboardCardsImmediate(nextCards);
+      }
+    },
+    [logAudit, handleUpdateBoardStateImmediate, handleUpdateDashboardCardsImmediate]
+  );
+
   const notificationScheduleFeed = useMemo<NotificationScheduleFeed>(() => {
     const hasPrimaryTasks = dashboardCards.some((c) => c.type === 'tasks' && !c.isolated);
     const hasPrimaryExams = dashboardCards.some((c) => c.type === 'exam_schedule' && !c.isolated);
+    const hasPrimaryBoard = dashboardCards.some((c) => c.type === 'board' && !c.isolated);
     const hasEnabledPrimaryTimetable = dashboardCards.some(
       (c) => c.type === 'timetable' && !c.isolated && c.notificationsEnabled !== false
     );
@@ -13286,6 +13462,7 @@ export default function App() {
     const seenExams = new Set(mergedExams.map((ex) => ex.id));
     const mergedTasks = hasPrimaryTasks ? [...tasks] : [];
     const seenTasks = new Set(mergedTasks.map((t) => t.id));
+    let mergedBoard: BoardState | undefined = hasPrimaryBoard ? boardState : undefined;
 
     for (const card of dashboardCards) {
       if (!card.isolated) continue;
@@ -13321,6 +13498,10 @@ export default function App() {
             mergedTasks.push(t);
           }
         }
+      } else if (card.type === 'board' && card.boardState) {
+        mergedBoard = mergedBoard
+          ? mergeBoardStates(mergedBoard, card.boardState)
+          : normalizeBoardState(card.boardState);
       }
     }
 
@@ -13330,7 +13511,9 @@ export default function App() {
       calendarEvents: mergedCalendar,
       examSchedules: mergedExams,
       tasks: mergedTasks,
+      boardState: mergedBoard || boardState,
       onToggleTask: handleToggleAnyTask,
+      onAdvanceBoardItem: handleAdvanceBoardItemNotification,
       onJumpToDashboard: handleJumpToDashboard,
       onJumpToAnalytics: handleJumpToAnalytics,
     };
@@ -13340,8 +13523,10 @@ export default function App() {
     localCalendarEvents,
     examSchedules,
     tasks,
+    boardState,
     dashboardCards,
     handleToggleAnyTask,
+    handleAdvanceBoardItemNotification,
     handleJumpToDashboard,
     handleJumpToAnalytics,
   ]);
@@ -13673,6 +13858,7 @@ export default function App() {
                         hasGeminiApiKey={hasGeminiApiKey}
                         onOpenSettings={handleOpenSettingsFromAi}
                         onSelectStudioSurface={handleSelectStudioSurface}
+                        onOpenIde={handleOpenIde}
                       />
                     </Suspense>
                   </LazySectionBoundary>
@@ -13965,8 +14151,8 @@ export default function App() {
         />
       )}
 
-      {/* Floating Gemini Chatbox on the Right with Liquid Glass Accent (Floats over OneNote window) */}
-      {isAuthenticated && isEclipseEnabled && (
+      {/* Floating Gemini Chatbox on the Right with Liquid Glass Accent (always mounted on mobile so Eclipse cannot be hidden) */}
+      {isAuthenticated && (isEclipseEnabled || isMobileViewport) && (
         <LazySectionBoundary>
           <Suspense fallback={null}>
             <FloatingGeminiChat
@@ -14040,6 +14226,25 @@ export default function App() {
           darkMode={darkMode}
           activePalette={activePalette}
         />
+      )}
+
+      {/* Aether VS Code IDE Modal with Two-Way Live Sync to Aether-Note Code Blocks */}
+      {ideModalState.isOpen && (
+        <LazySectionBoundary>
+          <Suspense fallback={null}>
+            <AetherIdeModal
+              isOpen={ideModalState.isOpen}
+              onClose={() => setIdeModalState((prev) => ({ ...prev, isOpen: false }))}
+              workspaces={workspaces}
+              activeWorkspaceId={activeWorkspace?.id || activeWorkspaceId}
+              initialBlockId={ideModalState.blockId}
+              onUpdateCodeBlock={handleUpdateCodeBlockLive}
+              onCreateCodeBlock={handleCreateCodeBlockLive}
+              darkMode={darkMode}
+              activePalette={activePalette}
+            />
+          </Suspense>
+        </LazySectionBoundary>
       )}
 
       {/* Google Auth & Gemini Key Onboarding Modal triggered by "Launch Aether" */}
@@ -14212,7 +14417,7 @@ export default function App() {
         isEclipseOpen={isMobileEclipseOpen}
         onSelectSurface={handleSelectStudioSurface}
         onExitWorkspace={handleSlideExitWorkspace}
-        onOpenEclipse={isEclipseEnabled ? handleOpenEclipseFromHeader : undefined}
+        onOpenEclipse={(isEclipseEnabled || isMobileViewport) ? handleOpenEclipseFromHeader : undefined}
       />
 
       {/* Floating Dynamic Glow Opacity HUD & Slider */}

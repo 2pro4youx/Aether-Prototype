@@ -1,4 +1,4 @@
-import { ChatAttachment, NotebookSource } from '../types';
+import { ChatAttachment, NotebookSource, DiagramData } from '../types';
 import {
   appendPersonalizationToSystemInstruction,
   buildActiveGeminiPersonalizationPayload,
@@ -12,6 +12,7 @@ import {
 import { DecodedTimetableSlot, sanitizeDecodedTimetableSlots } from './timetableParser';
 import { prepareTimetableImagesForDecoding } from './timetableImagePrep';
 import type { SourceFaqConfig, SourceFaqSession, FaqQuestionItem, FaqQuestionType } from '../types/faq';
+import { layoutMindmapToDiagram, mindmapToMarkdown, type MindmapOutline } from './mindmapLayout';
 
 export interface GeminiModelInfo {
   id: string;
@@ -2955,5 +2956,167 @@ export async function streamSyllabusFromImage(options: {
     modelUsed: restResult.modelUsed,
     coursesCount,
     topicsCount,
+  };
+}
+
+function parseMindmapOutlineRaw(rawText: string, fallbackTitle: string): MindmapOutline | null {
+  const stripped = String(rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!stripped) return null;
+
+  const normalizeOutline = (obj: any): MindmapOutline | null => {
+    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.tracks) || obj.tracks.length === 0) {
+      return null;
+    }
+    return {
+      title: String(obj.title || fallbackTitle).trim(),
+      rootLabel: String(obj.rootLabel || obj.title || fallbackTitle).trim(),
+      tracks: obj.tracks.map((t: any, i: number) => ({
+        title: String(t?.title || `Track ${i + 1}`).trim(),
+        color: typeof t?.color === 'string' ? t.color : undefined,
+        nodes: Array.isArray(t?.nodes)
+          ? t.nodes.map((n: any) => ({
+              label: String(n?.label || n?.title || '').trim(),
+              children: Array.isArray(n?.children)
+                ? n.children.map((c: unknown) => String(c || '').trim()).filter(Boolean)
+                : [],
+            }))
+          : [],
+      })),
+    };
+  };
+
+  try {
+    const parsed = JSON.parse(stripped);
+    const out = normalizeOutline(parsed);
+    if (out) return out;
+  } catch {
+    // Fallback to outer object match
+  }
+
+  const m = stripped.match(/\{[\s\S]*\}/);
+  if (m) {
+    try {
+      const parsed = JSON.parse(m[0]);
+      const out = normalizeOutline(parsed);
+      if (out) return out;
+    } catch {
+      // Ignore parse failure
+    }
+  }
+  return null;
+}
+
+/**
+ * Generates a clean, non-overlapping Roadmap.sh-style Mindmap DiagramData + Markdown output.
+ */
+export async function generateMindmapDiagram(options: {
+  sources: Array<{ title: string; content: string }>;
+  title?: string;
+  model?: string;
+  signal?: AbortSignal;
+}): Promise<{
+  title: string;
+  content: string;
+  diagramData: DiagramData;
+  outline: MindmapOutline;
+  modelUsed?: string;
+}> {
+  const { sources, title = 'Concept Roadmap', model, signal } = options;
+  if (signal?.aborted) {
+    throw new DOMException('Generation stopped by user', 'AbortError');
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Offline: Generating a Mindmap requires an internet connection.');
+  }
+
+  const apiKey = getActiveGeminiApiKey();
+
+  const backendRes = await postBackendJson<{
+    outline?: MindmapOutline;
+    modelUsed?: string;
+  }>(
+    '/api/gemini/mindmap',
+    {
+      sources,
+      title,
+      model,
+    },
+    apiKey,
+    155_000,
+    signal
+  );
+
+  if (backendRes.status === 'aborted') {
+    throw new DOMException('Generation stopped by user', 'AbortError');
+  }
+
+  if (backendRes.status === 'ok' && backendRes.data?.outline?.tracks?.length) {
+    const outline = backendRes.data.outline;
+    const diagramData = layoutMindmapToDiagram(outline);
+    const content = mindmapToMarkdown(diagramData, outline);
+    return {
+      title: `${diagramData.title} - MINDMAP`,
+      content,
+      diagramData,
+      outline,
+      modelUsed: backendRes.data.modelUsed,
+    };
+  }
+
+  const canFallbackDirect =
+    Boolean(apiKey) &&
+    backendRes.status === 'http-error' &&
+    (backendRes.code === 408 || backendRes.code === 502 || backendRes.code === 503 || backendRes.code === 504);
+
+  if (backendRes.status === 'http-error' && !canFallbackDirect) {
+    throw new Error(backendRes.error);
+  }
+
+  if (!apiKey) {
+    throw new Error('Gemini API key is missing. Please add it in Settings.');
+  }
+
+  const combinedSources = sources
+    .map((s, idx) => `[Source ${idx + 1}: ${s.title}]\n${s.content}`)
+    .join('\n\n')
+    .slice(0, 140_000);
+
+  const prompt =
+    `Build a clean roadmap.sh-style hierarchical Mindmap JSON organizing ALL key topics & subtopics across these sources for "${title}".\n` +
+    `Return ONLY valid JSON: {"title":"...","rootLabel":"...","tracks":[{"title":"...","nodes":[{"label":"...","children":["..."]}]}]}.\n` +
+    `Keep track titles (4-7 tracks) and node labels crisp (2-6 words each).\n\nSOURCES:\n${combinedSources}`;
+
+  const restRes = await callDirectGoogleRest({
+    apiKey,
+    model: model || 'gemini-helium',
+    enableThinking: false,
+    generationConfig: {
+      responseMimeType: 'application/json',
+      thinkingConfig: { thinkingLevel: 'LOW' },
+    },
+    timeoutMs: 120_000,
+    signal,
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    systemInstruction:
+      'You are an information architect generating roadmap.sh knowledge maps. Output strictly valid JSON matching {"title","rootLabel","tracks"}.',
+  });
+
+  const outline = parseMindmapOutlineRaw(restRes.text, `${title} — Concept Roadmap`);
+  if (!outline) {
+    throw new Error('Mindmap structure could not be parsed cleanly. Please try again.');
+  }
+
+  const diagramData = layoutMindmapToDiagram(outline);
+  const content = mindmapToMarkdown(diagramData, outline);
+  return {
+    title: `${diagramData.title} - MINDMAP`,
+    content,
+    diagramData,
+    outline,
+    modelUsed: restRes.modelUsed,
   };
 }

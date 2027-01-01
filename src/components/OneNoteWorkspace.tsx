@@ -7465,6 +7465,28 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
             darkMode={darkMode}
             themeColor={effectiveThemeColor}
             readOnly={isReadMode}
+            headerActions={
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(
+                      new CustomEvent('aether-open-ide', { detail: { blockId: block.id } })
+                    );
+                  }
+                }}
+                className={`px-2 py-1 rounded-md text-[10.5px] font-semibold flex items-center gap-1 border transition cursor-pointer ${
+                  darkMode
+                    ? 'bg-sky-500/15 border-sky-400/30 text-sky-300 hover:bg-sky-500/25'
+                    : 'bg-sky-50 border-sky-300 text-sky-700 hover:bg-sky-100'
+                }`}
+                title="Open this code block in Aether VS Code IDE (live two-way sync)"
+              >
+                <Code2 className="w-3 h-3" />
+                <span className="hidden sm:inline">Open IDE</span>
+              </button>
+            }
           />
         )}
 
