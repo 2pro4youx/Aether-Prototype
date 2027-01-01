@@ -47,6 +47,21 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v280-quiz-fib-50q-inline-eclipse',
+    category: 'ai',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Jan 1, 2027 · v2.80',
+    tag: 'v2.80 Update',
+    title: 'Quiz Lab Rename, Fill in the Blank Mode, 50-Question Scale & Floating Horizontal Eclipse Dock',
+    summary:
+      'Update (v2.80): renames Source FAQ to Quiz across Studio Generators and Saved Creations, adds interactive Fill in the Blank questions, expands Quiz sizes cleanly up to 50 questions with multi-batch generation, and launches Ask Eclipse inside an animated floating horizontal Aether liquid-glass dock directly below your open Quiz without closing it.',
+    bullets: [
+      'Source FAQ Renamed to Quiz — Updated Studio Generators, configurator controls, saved item tags, and exports cleanly from Source FAQ to Quiz.',
+      'Fill in the Blank Question Type & 50-Question Scale — Added interactive Fill in the Blank recall questions (making 8 question formats in a balanced 4×2 grid) alongside incremental size presets (3–50) and reliable chunked generation up to 50 questions.',
+      'Inline Floating Horizontal Eclipse Below Quiz — Clicking Ask Eclipse smoothly reveals a matching liquid-glass horizontal Eclipse panel directly beneath the active Quiz card—complete with Hint Only, Step-by-Step, and follow-up chat—while keeping the Quiz open above.',
+    ],
+  },
+  {
     id: 'rel-v279-mindmap-diagram-ide-launch',
     category: 'ai',
     releaseGroup: 'dec25-late',

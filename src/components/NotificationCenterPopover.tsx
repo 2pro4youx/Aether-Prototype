@@ -136,6 +136,19 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-jan01-v280-quiz-fib-50q-inline-eclipse',
+    tag: 'v2.80 Update',
+    title: 'Quiz Rename, Fill in the Blank Mode, 50-Question Scale & Floating Horizontal Eclipse Dock',
+    summary:
+      'Update (v2.80): renames Source FAQ to Quiz, adds Fill in the Blank recall questions, scales Quiz size presets up to 50 questions with multi-batch generation, and opens Ask Eclipse inside a horizontal floating liquid-glass block directly below your Quiz without closing it.',
+    changes: [
+      'Renamed to Quiz & Added Fill in the Blank: Source FAQ is now Quiz across Studio Generators and Saved Creations, introducing an 8th interactive Fill in the Blank question type',
+      'Incremental Sizes up to 50 Questions: Expanded size presets (3, 5, 8, 12, 15, 20, 25, 30, 40, 50) backed by automatic multi-batch generation',
+      'Floating Horizontal Eclipse Below Quiz: Ask Eclipse animates in directly underneath the active Quiz modal with live topic sync, Hint/Step-by-Step triggers, and zero modal closing',
+    ],
+    dateLabel: 'Jan 1, 2027',
+  },
+  {
     id: 'chg-jan01-v279-mindmap-diagram-ide-launch',
     tag: 'v2.79 Major Update',
     title: 'Roadmap vs Revision Mindmaps, Crossing-Free Connectors & Open IDE Rename Focus',

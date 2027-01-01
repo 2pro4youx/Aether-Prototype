@@ -2517,14 +2517,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         study_guide: 'Master Study Guide, Topic Syllabus & Time Estimation',
         module_notes: 'Unified Essential Notes & Synthesized Curriculum',
         topics_covered: 'Complete Source Topic Audit & Conceptual Map',
-        faq: 'Essential Source Q&A & Conceptual Compendium',
+        faq: 'Interactive Source Quiz & Mastery Compendium',
         mindmap: 'Structured Roadmap & Hierarchical Concept Mindmap',
         audio_overview: 'Audio Overview Discussion Script',
       };
       const kind: StudioGeneratorKind = item.type || 'briefing_doc';
       const cleanedTitle =
         item.title
-          .replace(/\s*-\s*(BRIEFING DOC|STUDY GUIDE|ESSENTIAL NOTES|TOPICS COVERED|FAQ|MINDMAP|AUDIO OVERVIEW)$/i, '')
+          .replace(/\s*-\s*(BRIEFING DOC|STUDY GUIDE|ESSENTIAL NOTES|TOPICS COVERED|QUIZ|FAQ|MINDMAP|AUDIO OVERVIEW)$/i, '')
           .replace(/\.(pdf|docx?|pptx?|xlsx?|txt|md|csv)$/i, '')
           .trim() || 'Reference Briefing';
       const wordCount = item.content.trim().split(/\s+/).filter(Boolean).length;
@@ -2538,7 +2538,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       return buildTextPdfAttachment(cleanedTitle, item.content, 0, {
         subtitle: subtitleByType[kind],
         metadataLines: [
-          { label: 'Edition', value: 'Aether Reference Manual (v2.79)' },
+          { label: 'Edition', value: 'Aether Reference Manual (v2.80)' },
           { label: 'Format', value: subtitleByType[kind] },
           { label: 'Scope', value: `${wordCount.toLocaleString()} Words · ${weightageTag}` },
           {
@@ -2588,7 +2588,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     if (!effectiveHasApiKey) {
       setStudioOutput({
         title: 'AI Studio Disabled · No API Key',
-        content: 'Add your Gemini API key in **Settings** to generate Essential Notes, Study Guides, Briefing Doc PDFs, FAQs, and Topic Breakdowns.',
+        content: 'Add your Gemini API key in **Settings** to generate Essential Notes, Study Guides, Briefing Doc PDFs, Quizzes, and Topic Breakdowns.',
       });
       return;
     }
@@ -4639,15 +4639,15 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   </div>
                 </button>
 
-                {/* Source FAQ */}
+                {/* Quiz */}
                 <button
                   disabled={isSynthesizing || !canUseAi}
                   title={
                     !isOnline
                       ? 'Offline — Studio Generators require an internet connection'
                       : !effectiveHasApiKey
-                      ? 'Add a Gemini API key in Settings to generate Source FAQ'
-                      : 'Generate Source FAQ from active sources'
+                      ? 'Add a Gemini API key in Settings to generate Quiz'
+                      : 'Generate Quiz from active sources'
                   }
                   onClick={() => handleStudioAction('faq')}
                   className="w-full p-2.5 rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-purple-400/50 flex flex-col items-start gap-1.5 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
@@ -4663,10 +4663,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                         darkMode ? 'text-slate-100 group-hover:text-purple-300' : 'text-slate-900 group-hover:text-purple-600'
                       } transition-colors`}
                     >
-                      Source FAQ
+                      Quiz
                     </p>
                     <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                      Essential Q&amp;A
+                      Interactive Practice
                     </p>
                   </div>
                 </button>
@@ -4850,7 +4850,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       briefing_doc: { label: 'Briefing PDF', color: 'text-blue-400', bg: 'bg-blue-500/15' },
                       study_guide: { label: 'Study Guide', color: 'text-rose-400', bg: 'bg-rose-500/15' },
                       topics_covered: { label: 'Topics Covered', color: 'text-emerald-400', bg: 'bg-emerald-500/15' },
-                      faq: { label: 'Source FAQ', color: 'text-purple-400', bg: 'bg-purple-500/15' },
+                      faq: { label: 'Quiz', color: 'text-purple-400', bg: 'bg-purple-500/15' },
                       mindmap: { label: 'Mindmap', color: 'text-indigo-400', bg: 'bg-indigo-500/15' },
                       audio_overview: { label: 'Audio', color: 'text-amber-400', bg: 'bg-amber-500/15' },
                     };
@@ -5470,7 +5470,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           ).packedSources;
           const session = await generateInteractiveSourceFaq({
             sources: packed,
-            title: workspaceName?.trim() || effectiveGroundingSources[0]?.title || 'Source FAQ',
+            title: workspaceName?.trim() || effectiveGroundingSources[0]?.title || 'Quiz',
             config: faqConfig,
             model: selectedModel,
             signal: faqSignal,
@@ -5520,7 +5520,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           onUpdateOneNoteNotebooks
             ? (sess, md) => {
                 const sourceHintStr =
-                  sess.sourceNames.slice(0, 6).join(', ') || 'Aether Studio FAQ';
+                  sess.sourceNames.slice(0, 6).join(', ') || 'Aether Studio Quiz';
                 const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
                   oneNoteNotebooksRef.current,
                   [

@@ -2663,7 +2663,7 @@ app.post('/api/gemini/synthesize', async (req, res) => {
   }
 });
 
-// Interactive Source FAQ Lab Generator (MCQ, MSQ, T/F, A&R, QnA, Case Study, Coding + 12 Hidden Tests)
+// Interactive Quiz Lab Generator (MCQ, MSQ, T/F, A&R, Fill in the Blank, QnA, Case Study, Coding + 12 Hidden Tests)
 app.post('/api/gemini/faq', async (req, res) => {
   try {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
@@ -2678,10 +2678,10 @@ app.post('/api/gemini/faq', async (req, res) => {
 
     const rawSources = Array.isArray(body.sources) ? body.sources : [];
     if (rawSources.length === 0) {
-      return res.status(400).json({ error: 'At least one active source is required to build a Source FAQ.' });
+      return res.status(400).json({ error: 'At least one active source is required to build a Quiz.' });
     }
 
-    const ALLOWED_FAQ_TYPES = ['mcq', 'msq', 'tf', 'ar', 'qna', 'case_study', 'coding'] as const;
+    const ALLOWED_FAQ_TYPES = ['mcq', 'msq', 'tf', 'ar', 'fib', 'qna', 'case_study', 'coding'] as const;
     type FaqType = (typeof ALLOWED_FAQ_TYPES)[number];
     const allowedTypeSet = new Set<string>(ALLOWED_FAQ_TYPES);
 
@@ -2689,10 +2689,10 @@ app.post('/api/gemini/faq', async (req, res) => {
       ? body.types.map((t) => String(t || '').trim().toLowerCase()).filter((t): t is FaqType => allowedTypeSet.has(t))
       : [];
     const selectedTypes: FaqType[] =
-      requestedTypesRaw.length > 0 ? Array.from(new Set(requestedTypesRaw)) : ['mcq', 'msq', 'tf', 'ar', 'qna', 'case_study'];
+      requestedTypesRaw.length > 0 ? Array.from(new Set(requestedTypesRaw)) : ['mcq', 'msq', 'tf', 'ar', 'fib', 'qna', 'case_study'];
 
     const countNum = Number(body.count);
-    const questionCount = Number.isFinite(countNum) ? Math.min(20, Math.max(1, Math.round(countNum))) : 8;
+    const questionCount = Number.isFinite(countNum) ? Math.min(50, Math.max(1, Math.round(countNum))) : 8;
 
     const rawMix = typeof body.difficultyMix === 'string' ? body.difficultyMix.trim().toLowerCase() : 'balanced';
     const difficultyMix =
@@ -2704,7 +2704,7 @@ app.post('/api/gemini/faq', async (req, res) => {
     const titleBase =
       typeof body.title === 'string' && body.title.trim()
         ? body.title.trim().slice(0, 100)
-        : 'Source FAQ Assessment';
+        : 'Quiz Assessment';
 
     const apiKey = resolveApiKey(req);
     if (!apiKey) {
@@ -2756,24 +2756,32 @@ app.post('/api/gemini/faq', async (req, res) => {
   * "optimalSolution": complete runnable reference implementation reading strictly from stdin and writing exact formatted output to stdout (NO interactive input prompt strings like input("Enter x: ") — use clean input() or sys.stdin so stdout matches expectedOutput purely!), plus timeComplexity, spaceComplexity, and clear explanation.`
       : '';
 
-    const faqPrompt =
-      `Generate an interactive Source FAQ & Mastery Lab of EXACTLY ${questionCount} distinct, non-repetitive questions grounded STRICTLY in the provided sources.\n` +
-      `Selected question types to cover proportionally across the ${questionCount} questions: ${selectedTypes.join(', ')}.\n` +
-      `DIFFICULTY & SCOPE COVERAGE:\n` +
-      `- ${diffMixInstruction}\n` +
-      `- Especially for QnA ("qna") and Case Study ("case_study"), span BOTH hard, vast cross-topic architecture/trade-offs AND essential easy core definitions/examples from the sources.\n` +
-      `- STRICT ANTI-DUPLICATION & GROUNDING: Every question must examine a meaningfully distinct topic/angle. NEVER generate near-duplicate questions, reworded copies, or out-of-context trivia absent from the sources.\n\n` +
-      `PER-TYPE FORMATTING RULES:\n` +
-      `1. "mcq": 4 distinct, plausible options; single 0-based "correctIndex" (0..3); grounded "explanation".\n` +
-      `2. "msq": 4 or 5 options where multiple statements can hold true; "correctIndices" array of 0-based indices (typically 2-3 correct options); grounded "explanation".\n` +
-      `3. "tf": crisp, non-trivial statement in "prompt"; "correctBoolean" (true/false); grounded "explanation".\n` +
-      `4. "ar": provide "assertion" (Statement A) and "reason" (Statement R), "options" fixed to exact 4 classic A&R choices:\n` +
-      `   ["Both A and R are true, and R is the correct explanation of A", "Both A and R are true, but R is NOT the correct explanation of A", "A is true, but R is false", "A is false, but R is true"],\n` +
-      `   "correctIndex" (0..3), and "explanation".\n` +
-      `5. "qna": clear, rigorous question in "prompt", well-structured 2-4 paragraph Markdown/KaTeX "answer" (deep yet concise enough to complete all ${questionCount} questions cleanly), and 3-5 crisp "keyPoints".\n` +
-      `6. "case_study": rich realistic scenario in "casePassage" grounded in source domain, overview "prompt", and 2-3 progressive "subQuestions" (each with "id", "prompt", "answer") progressing from easy core analysis to hard/vast system implications.${codingInstruction}\n` +
-      `7. CRITICAL OUTPUT RULE: Every item MUST populate "type", "difficulty", "topic", and "prompt", and for "qna" items MUST include non-empty "answer" and "keyPoints". Always return at least ${questionCount} complete items inside {"questions": [...]}.\n\n` +
-      `SOURCES:\n${combinedSources}`;
+    const buildQuizPrompt = (batchTargetCount: number, avoidTopics: string[] = []) => {
+      const avoidSection =
+        avoidTopics.length > 0
+          ? `\nALREADY COVERED TOPICS/QUESTIONS (DO NOT REPEAT OR PARAPHRASE THESE — PICK FRESH ANGLES & TOPICS FROM THE SOURCES):\n- ${avoidTopics.slice(-45).join('\n- ')}\n`
+          : '';
+      return (
+        `Generate an interactive Quiz of EXACTLY ${batchTargetCount} distinct, non-repetitive questions grounded STRICTLY in the provided sources.\n` +
+        `Selected question types to cover proportionally across the ${batchTargetCount} questions: ${selectedTypes.join(', ')}.\n` +
+        `DIFFICULTY & SCOPE COVERAGE:\n` +
+        `- ${diffMixInstruction}\n` +
+        `- Especially for QnA ("qna") and Case Study ("case_study"), span BOTH hard, vast cross-topic architecture/trade-offs AND essential easy core definitions/examples from the sources.\n` +
+        `- STRICT ANTI-DUPLICATION & GROUNDING: Every question must examine a meaningfully distinct topic/angle. NEVER generate near-duplicate questions, reworded copies, or out-of-context trivia absent from the sources.${avoidSection}\n\n` +
+        `PER-TYPE FORMATTING RULES:\n` +
+        `1. "mcq": 4 distinct, plausible options; single 0-based "correctIndex" (0..3); grounded "explanation".\n` +
+        `2. "msq": 4 or 5 options where multiple statements can hold true; "correctIndices" array of 0-based indices (typically 2-3 correct options); grounded "explanation".\n` +
+        `3. "tf": crisp, non-trivial statement in "prompt"; "correctBoolean" (true/false); grounded "explanation".\n` +
+        `4. "ar": provide "assertion" (Statement A) and "reason" (Statement R), "options" fixed to exact 4 classic A&R choices:\n` +
+        `   ["Both A and R are true, and R is the correct explanation of A", "Both A and R are true, but R is NOT the correct explanation of A", "A is true, but R is false", "A is false, but R is true"],\n` +
+        `   "correctIndex" (0..3), and "explanation".\n` +
+        `5. "fib": clear conceptual statement in "prompt" containing 1 or 2 exact blank markers rendered strictly as "___" (triple underscore) where key technical terms belong; "blankAnswers" array of exact concise expected term(s) matching each "___" in order; optional "acceptableAnswers" array of synonym arrays per blank; grounded "explanation".\n` +
+        `6. "qna": clear, rigorous question in "prompt", well-structured 2-4 paragraph Markdown/KaTeX "answer" (deep yet concise enough to complete all ${batchTargetCount} questions cleanly), and 3-5 crisp "keyPoints".\n` +
+        `7. "case_study": rich realistic scenario in "casePassage" grounded in source domain, overview "prompt", and 2-3 progressive "subQuestions" (each with "id", "prompt", "answer") progressing from easy core analysis to hard/vast system implications.${codingInstruction}\n` +
+        `8. CRITICAL OUTPUT RULE: Every item MUST populate "type", "difficulty", "topic", and "prompt", and for "qna" items MUST include non-empty "answer" and "keyPoints", and for "fib" items MUST include "___" in "prompt" and non-empty "blankAnswers". Always return ${batchTargetCount} complete items inside {"questions": [...]}.\n\n` +
+        `SOURCES:\n${combinedSources}`
+      );
+    };
 
     const faqSchema = {
       type: Type.OBJECT,
@@ -2784,7 +2792,7 @@ app.post('/api/gemini/faq', async (req, res) => {
             type: Type.OBJECT,
             properties: {
               id: { type: Type.STRING },
-              type: { type: Type.STRING, description: 'One of: mcq, msq, tf, ar, qna, case_study, coding' },
+              type: { type: Type.STRING, description: 'One of: mcq, msq, tf, ar, fib, qna, case_study, coding' },
               difficulty: { type: Type.STRING, description: 'One of: easy, medium, hard' },
               topic: { type: Type.STRING },
               prompt: { type: Type.STRING },
@@ -2794,6 +2802,11 @@ app.post('/api/gemini/faq', async (req, res) => {
               correctBoolean: { type: Type.BOOLEAN },
               assertion: { type: Type.STRING },
               reason: { type: Type.STRING },
+              blankAnswers: { type: Type.ARRAY, items: { type: Type.STRING } },
+              acceptableAnswers: {
+                type: Type.ARRAY,
+                items: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
               explanation: { type: Type.STRING },
               answer: { type: Type.STRING },
               keyPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -2968,7 +2981,7 @@ app.post('/api/gemini/faq', async (req, res) => {
     };
 
     const runFaqModelAttempt = async (modelList: string[], overridePrompt?: string): Promise<{ text: string; modelUsed: string }> => {
-      const promptToUse = overridePrompt || faqPrompt;
+      const promptToUse = overridePrompt || buildQuizPrompt(questionCount);
       if (vertexKeyCache.get(apiKey) === 'aiplatform') {
         return callVertexExpressRest(
           apiKey,
@@ -2978,7 +2991,7 @@ app.post('/api/gemini/faq', async (req, res) => {
             systemInstruction: faqSystemInstruction,
             responseMimeType: 'application/json',
             responseSchema: faqSchema,
-            maxOutputTokens: 24576,
+            maxOutputTokens: 32768,
             thinkingConfig: { thinkingLevel: faqThinkingLevel === ThinkingLevel.MEDIUM ? 'MEDIUM' : 'LOW' },
           },
           {
@@ -3000,7 +3013,7 @@ app.post('/api/gemini/faq', async (req, res) => {
           systemInstruction: faqSystemInstruction,
           responseMimeType: 'application/json',
           responseSchema: faqSchema,
-          maxOutputTokens: 24576,
+          maxOutputTokens: 32768,
         },
         {
           candidateModels: modelList,
@@ -3015,21 +3028,52 @@ app.post('/api/gemini/faq', async (req, res) => {
       };
     };
 
-    const primaryAttempt = await runFaqModelAttempt(candidateModels);
-    rawText = primaryAttempt.text;
-    modelUsed = primaryAttempt.modelUsed;
-    let rawQuestions = parseFaqQuestionsRaw(rawText).slice(0, questionCount);
+    const collectedRawQuestions: Array<Record<string, any>> = [];
+    const maxChunkSize = selectedTypes.includes('coding') ? 8 : 14;
+    let clientDisconnected = false;
+    req.on('close', () => {
+      if (!res.writableEnded) clientDisconnected = true;
+    });
 
-    // Automatic single retry with flash-lite fallback if model returned empty or unparseable questions
-    if (rawQuestions.length === 0) {
-      const retryModels = Array.from(new Set([...candidateModels.slice(1), 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']));
-      const conciseFallbackPrompt =
-        `Return ONLY valid JSON matching {"questions": [...]} with ${questionCount} distinct ${selectedTypes.join('/')} questions grounded in these sources. Keep each answer concise and complete.\n\nSOURCES:\n${combinedSources.slice(0, 95_000)}`;
-      const retryAttempt = await runFaqModelAttempt(retryModels, conciseFallbackPrompt);
-      rawText = retryAttempt.text;
-      modelUsed = retryAttempt.modelUsed;
-      rawQuestions = parseFaqQuestionsRaw(rawText).slice(0, questionCount);
+    while (collectedRawQuestions.length < questionCount && !clientDisconnected) {
+      const remaining = questionCount - collectedRawQuestions.length;
+      const chunkTarget = Math.min(remaining, maxChunkSize);
+      const avoidList = collectedRawQuestions.map(
+        (q) =>
+          `${String(q?.topic || '').trim()}: ${String(q?.prompt || q?.assertion || '').trim().slice(0, 110)}`
+      );
+      const chunkPrompt = buildQuizPrompt(chunkTarget, avoidList);
+      const attempt = await runFaqModelAttempt(candidateModels, chunkPrompt);
+      rawText = attempt.text;
+      modelUsed = attempt.modelUsed;
+      let parsedChunk = parseFaqQuestionsRaw(rawText);
+
+      if (parsedChunk.length === 0) {
+        const retryModels = Array.from(new Set([...candidateModels.slice(1), 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']));
+        const conciseFallbackPrompt =
+          `Return ONLY valid JSON matching {"questions": [...]} with ${chunkTarget} distinct ${selectedTypes.join('/')} questions grounded in these sources. Keep each answer concise and complete.\n\nSOURCES:\n${combinedSources.slice(0, 95_000)}`;
+        const retryAttempt = await runFaqModelAttempt(retryModels, conciseFallbackPrompt);
+        rawText = retryAttempt.text;
+        modelUsed = retryAttempt.modelUsed;
+        parsedChunk = parseFaqQuestionsRaw(rawText);
+      }
+
+      if (parsedChunk.length === 0) {
+        break;
+      }
+
+      for (const item of parsedChunk) {
+        if (collectedRawQuestions.length >= questionCount) break;
+        collectedRawQuestions.push(item);
+      }
+
+      if (collectedRawQuestions.length >= questionCount || parsedChunk.length < Math.max(2, Math.floor(chunkTarget * 0.4))) {
+        if (collectedRawQuestions.length >= questionCount || avoidList.length >= 45) break;
+      }
+      if (avoidList.length > questionCount + 15) break;
     }
+
+    const rawQuestions = collectedRawQuestions.slice(0, questionCount);
 
     const DEFAULT_AR_OPTIONS = [
       'Both A and R are true, and R is the correct explanation of A',
@@ -3044,6 +3088,7 @@ app.post('/api/gemini/faq', async (req, res) => {
       if (cleaned === 'q&a' || cleaned === 'qa' || cleaned === 'short_answer' || cleaned === 'long_answer' || cleaned === 'subjective' || cleaned === 'open_ended') return 'qna';
       if (cleaned === 'true_false' || cleaned === 'true-false' || cleaned === 't/f') return 'tf';
       if (cleaned === 'assertion_reason' || cleaned === 'assertion-reason' || cleaned === 'a&r') return 'ar';
+      if (cleaned === 'fill_in_the_blank' || cleaned === 'fill_in_blank' || cleaned === 'fill_blank' || cleaned === 'fill-in-the-blank' || cleaned === 'cloze' || cleaned === 'blank') return 'fib';
       if (cleaned === 'case-study' || cleaned === 'case study' || cleaned === 'casestudy') return 'case_study';
       if (cleaned === 'multiple_choice') return 'mcq';
       if (cleaned === 'multi_select') return 'msq';
@@ -3116,6 +3161,25 @@ app.post('/api/gemini/faq', async (req, res) => {
         baseItem.correctIndex = Number.isInteger(q.correctIndex)
           ? Math.max(0, Math.min(3, q.correctIndex))
           : 0;
+      } else if (qType === 'fib') {
+        const rawBlanks = Array.isArray(q.blankAnswers)
+          ? q.blankAnswers.map((b: unknown) => String(b || '').trim()).filter(Boolean)
+          : [];
+        const fallbackBlank = String(q.answer || q.correctAnswer || '').trim();
+        baseItem.blankAnswers =
+          rawBlanks.length > 0
+            ? rawBlanks.slice(0, 4)
+            : fallbackBlank
+            ? [fallbackBlank]
+            : ['key concept'];
+        if (!/_{2,}/.test(baseItem.prompt)) {
+          baseItem.prompt = `${baseItem.prompt.replace(/[:.\s]+$/, '')}: ___`;
+        }
+        if (Array.isArray(q.acceptableAnswers)) {
+          baseItem.acceptableAnswers = q.acceptableAnswers.map((grp: unknown) =>
+            Array.isArray(grp) ? grp.map((v) => String(v || '').trim()).filter(Boolean) : []
+          );
+        }
       } else if (qType === 'qna') {
         baseItem.answer = answerStr || 'See explanation grounded in your sources.';
         baseItem.keyPoints = Array.isArray(q.keyPoints)
@@ -3250,14 +3314,14 @@ app.post('/api/gemini/faq', async (req, res) => {
 
     if (normalizedQuestions.length === 0) {
       return res.status(502).json({
-        error: 'The model did not return valid questions for this FAQ configuration. Please try again or switch model.',
+        error: 'The model did not return valid questions for this Quiz configuration. Please try again or switch model.',
       });
     }
 
     return res.json({
       session: {
         id: `faq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        title: `${titleBase} - Source FAQ`,
+        title: `${titleBase} - Quiz`,
         createdAt: Date.now(),
         sourceCount: boundedSources.length,
         sourceNames: sourceNames.slice(0, 8),
@@ -3272,8 +3336,8 @@ app.post('/api/gemini/faq', async (req, res) => {
       },
     });
   } catch (err: unknown) {
-    const errorMessage = safeErrorMessage(err, 'Failed to generate Source FAQ');
-    console.error('Source FAQ Error:', errorMessage);
+    const errorMessage = safeErrorMessage(err, 'Failed to generate Quiz');
+    console.error('Quiz Error:', errorMessage);
     return res.status(500).json({ error: errorMessage });
   }
 });

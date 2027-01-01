@@ -7,7 +7,7 @@
 [![Terms & Conditions](https://img.shields.io/badge/Terms_%26_Conditions-Read-7c3aed?style=for-the-badge&logo=bookstack&logoColor=white)](./TERMS_AND_CONDITIONS.md)
 [![Use Case: Educational & Local Only](https://img.shields.io/badge/Purpose-Educational_%26_Local_Only-f59e0b?style=for-the-badge&logo=bookstack&logoColor=white)](#-terms-of-use)
 [![Redistribution: Prohibited](https://img.shields.io/badge/Redistribution_%26_Hosting-Strictly_Prohibited-991b1b?style=for-the-badge&logo=probot&logoColor=white)](#-terms-of-use)
-[![Milestone: Major Pre-Beta](https://img.shields.io/badge/Milestone-Pre--Beta_(v2.79)-8b5cf6?style=for-the-badge&logo=rocket&logoColor=white)](#-recent-update--v279)
+[![Milestone: Major Pre-Beta](https://img.shields.io/badge/Milestone-Pre--Beta_(v2.80)-8b5cf6?style=for-the-badge&logo=rocket&logoColor=white)](#-recent-update--v280)
 
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.x-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -21,7 +21,12 @@
 
 ---
 
-## 🚀 Recent Update — `v2.79` (**Major Update**)
+## 🚀 Recent Update — `v2.80`
+
+### ✨ January 1, 2027 — **Quiz Lab Rename, Fill in the Blank Mode, 50-Question Scale & Inline Floating Horizontal Eclipse Dock** (`v2.80`)
+* **Renamed `Source FAQ` → `Quiz`:** Renamed **Source FAQ** across Studio Generators, configurator headers, saved creations shelves, and generated exports to **Quiz**, complete with a balanced 8-type configurator matrix.
+* **New `Fill in the Blank` Question Type + Expanded Quiz Size (`1–50`):** Added **Fill in the Blank** (`___`) recall questions alongside MCQ, MSQ, T/F, Assertion & Reason, QnA, Case Study, and Coding Challenges, and expanded preset & custom Quiz sizes incrementally (`3, 5, 8, 12, 15, 20, 25, 30, 40, 50`) up to **50 questions** via automatic multi-batch generation.
+* **Inline Floating Horizontal Eclipse Agent Below Quiz (`Never Closes Quiz`):** Tapping **Ask Eclipse** opens a matching Aether liquid-glass horizontal **Eclipse** panel animated smoothly **directly below** the active Quiz card—keeping your Quiz completely open above for live Q&A, hints, step-by-step breakdowns, and follow-up chat.
 
 ### 🌌 January 1, 2027 — **Dual-Mode Roadmap & Revision Mindmaps, Crossing-Free Multi-Port Diagrams & Zero-Ghost Open IDE** (`v2.79` — Major Update)
 * **Mindmap Mode Chooser (`Topic Roadmap` vs. `Concept Revision Mindmap`):** Clicking **Mindmap** in Studio Generators lets you choose between generating a sequential **Roadmap of Topics** or an abstracted **Concept Revision Mindmap** capturing **every single topic proportionally in balanced detail** using concise high-recall phrases and short sentences, rendered cleanly as a pure Diagram Map with **zero-scrollbar non-fullscreen framing**, **right-click hold-and-drag panning**, and **scroll-to-zoom** matching fullscreen.
@@ -37,7 +42,7 @@
 
 | Section | Jump To | Summary |
 | :--- | :--- | :--- |
-| 🚀 **Recent Update (`v2.79`)** | [Recent Update](#-recent-update--v279) | Latest Releases (`v2.79` & `v2.78`) |
+| 🚀 **Recent Update (`v2.80`)** | [Recent Update](#-recent-update--v280) | Latest Releases (`v2.80`, `v2.79` & `v2.78`) |
 | 📖 **Overview** | [Overview](#-overview) | Core mission & architecture summary |
 | ✨ **Key Modules & Features** | [Key Modules & Features](#-key-modules--features) | Dashboard, Aether Studio, Aether-Note, Open IDE, Eclipse & PWA |
 | 🛠️ **Tech Stack** | [Tech Stack](#-tech-stack) | Frontend, Express/Vite proxy & offline/cloud storage |

@@ -1,5 +1,5 @@
 // ============================================================================
-// Structured Data Model & Markdown Serializer for Reworked Source FAQ Lab
+// Structured Data Model & Markdown Serializer for Interactive Quiz Lab
 // ============================================================================
 
 export type FaqQuestionType =
@@ -7,6 +7,7 @@ export type FaqQuestionType =
   | 'msq'
   | 'tf'
   | 'ar'
+  | 'fib'
   | 'qna'
   | 'case_study'
   | 'coding';
@@ -51,6 +52,9 @@ export interface FaqQuestionItem {
   // A&R assertion & reason statements
   assertion?: string;
   reason?: string;
+  // Fill in the Blank expected answers (one per ___ slot) & acceptable variants
+  blankAnswers?: string[];
+  acceptableAnswers?: string[][];
   // Shared grounded explanation / answer
   explanation?: string;
   // QnA model answer & key takeaways
@@ -123,6 +127,12 @@ export const FAQ_TYPE_META: Record<
     shortLabel: 'A & R',
     label: 'Assertion & Reason',
     description: 'Evaluate truth and causal relationship',
+  },
+  fib: {
+    id: 'fib',
+    shortLabel: 'Fill Blank',
+    label: 'Fill in the Blank',
+    description: 'Recall exact terms to complete statements',
   },
   qna: {
     id: 'qna',
@@ -200,6 +210,15 @@ export function serializeFaqSessionToMarkdown(session: SourceFaqSession): string
 
     if (q.type === 'tf' && typeof q.correctBoolean === 'boolean') {
       lines.push(`**Answer:** ${q.correctBoolean ? 'True' : 'False'}`);
+      lines.push('');
+    }
+
+    if (q.type === 'fib' && q.blankAnswers?.length) {
+      lines.push(
+        `**Blank${q.blankAnswers.length > 1 ? 's' : ''}:** ${q.blankAnswers
+          .map((ans, bIdx) => (q.blankAnswers!.length > 1 ? `(${bIdx + 1}) ${ans}` : ans))
+          .join(' · ')}`
+      );
       lines.push('');
     }
 

@@ -27,6 +27,8 @@ import {
   Minus,
   Plus,
   Square,
+  ArrowUp,
+  Trash2,
 } from 'lucide-react';
 import { ColorPalette } from '../types';
 import {
@@ -44,11 +46,12 @@ import {
   evaluateCodeAgainstTestCases,
 } from '../utils/codeRunner';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { EclipseMoonIcon } from './EclipseMoonIcon';
+import { getAgentDisplayNames } from '../utils/personalization';
 import { getReadableAccentTextColor } from '../utils/contrastUtils';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 import { useLowEndMode } from '../utils/lowEndMode';
-import { dispatchOpenEclipseWithPrompt } from '../utils/eclipseSuggestions';
-import { isAbortError } from '../utils/geminiClient';
+import { callGeminiChat, isAbortError } from '../utils/geminiClient';
 
 interface SourceFaqModalProps {
   isOpen: boolean;
@@ -71,12 +74,13 @@ const ALL_FAQ_TYPES: FaqQuestionType[] = [
   'msq',
   'tf',
   'ar',
+  'fib',
   'qna',
   'case_study',
   'coding',
 ];
 
-const SIZE_PRESETS = [3, 5, 8, 12, 15];
+const SIZE_PRESETS = [3, 5, 8, 12, 15, 20, 25, 30, 40, 50];
 
 const CODING_LANG_OPTIONS = [
   { id: 'auto', label: 'Auto (From Sources)' },
@@ -118,6 +122,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
   activePalette,
   workspaceTitle,
   activeSources,
+  selectedModelId,
   onGenerateFaq,
   initialSession = null,
   onPreviewPdf,
@@ -127,6 +132,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
 }) => {
   const [blurSpeed] = useBlurTransitionSpeed();
   const isLowEndMode = useLowEndMode();
+  const { eclipseName } = useMemo(() => getAgentDisplayNames(), []);
   const blurTimings = useMemo(() => getBlurTransitionTimings(blurSpeed), [blurSpeed]);
   const accentText = useMemo(
     () => getReadableAccentTextColor(activePalette.primary, darkMode),
@@ -139,6 +145,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
     'msq',
     'tf',
     'ar',
+    'fib',
     'qna',
     'case_study',
   ]);
@@ -160,11 +167,28 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
   const [mcqDrafts, setMcqDrafts] = useState<Record<string, number>>({});
   const [msqDrafts, setMsqDrafts] = useState<Record<string, number[]>>({});
   const [tfDrafts, setTfDrafts] = useState<Record<string, boolean>>({});
+  const [fibDrafts, setFibDrafts] = useState<Record<string, string[]>>({});
   const [submittedObjective, setSubmittedObjective] = useState<Record<string, boolean>>({});
 
   const [qnaNotes, setQnaNotes] = useState<Record<string, string>>({});
   const [qnaRevealed, setQnaRevealed] = useState<Record<string, boolean>>({});
   const [caseSubRevealed, setCaseSubRevealed] = useState<Record<string, boolean>>({});
+
+  // Floating Horizontal Eclipse Agent Dock (stays synchronized directly below Quiz without closing Quiz)
+  interface QuizEclipseMessage {
+    id: string;
+    role: 'user' | 'model';
+    content: string;
+    questionLabel?: string;
+  }
+  const [eclipseDockOpen, setEclipseDockOpen] = useState<boolean>(false);
+  const [eclipseMessages, setEclipseMessages] = useState<QuizEclipseMessage[]>([]);
+  const [eclipseInput, setEclipseInput] = useState<string>('');
+  const [eclipseLoading, setEclipseLoading] = useState<boolean>(false);
+  const [eclipseFocusedTopic, setEclipseFocusedTopic] = useState<string>('');
+  const eclipseMessagesEndRef = useRef<HTMLDivElement | null>(null);
+  const eclipseRequestTokenRef = useRef<number>(0);
+  const eclipseInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Coding IDE & Hidden Tests State
   const [codingCodeMap, setCodingCodeMap] = useState<Record<string, string>>({});
@@ -186,6 +210,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
     setMcqDrafts({});
     setMsqDrafts({});
     setTfDrafts({});
+    setFibDrafts({});
     setSubmittedObjective({});
     setQnaNotes({});
     setQnaRevealed({});
@@ -217,8 +242,17 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
 
   // Sync incoming initialSession when modal opens or switches saved creation
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      eclipseRequestTokenRef.current += 1;
+      setEclipseLoading(false);
+      setEclipseDockOpen(false);
+      return;
+    }
     setGenerateError('');
+    setEclipseDockOpen(false);
+    setEclipseMessages([]);
+    setEclipseInput('');
+    setEclipseFocusedTopic('');
     if (initialSession) {
       setSession(initialSession);
       setViewMode('session');
@@ -229,6 +263,28 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
       resetInteractionMaps(null);
     }
   }, [isOpen, initialSession, resetInteractionMaps]);
+
+  // Capture Escape when floating horizontal Eclipse dock is open so Esc dismisses Eclipse first without closing Quiz
+  useEffect(() => {
+    if (!isOpen || !eclipseDockOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        eclipseRequestTokenRef.current += 1;
+        setEclipseLoading(false);
+        setEclipseDockOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleEsc, true);
+    return () => window.removeEventListener('keydown', handleEsc, true);
+  }, [isOpen, eclipseDockOpen]);
+
+  useEffect(() => {
+    if (eclipseDockOpen) {
+      eclipseMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [eclipseDockOpen, eclipseMessages, eclipseLoading]);
 
   const toggleQuestionType = (t: FaqQuestionType) => {
     setSelectedTypes((prev) => {
@@ -286,7 +342,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
         return;
       }
       setGenerateError(
-        err instanceof Error ? err.message : 'Unable to generate Source FAQ right now.'
+        err instanceof Error ? err.message : 'Unable to generate Quiz right now.'
       );
     } finally {
       if (faqAbortRef.current === controller) {
@@ -296,48 +352,199 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
     }
   };
 
-  const handleAskEclipseForQuestion = useCallback(
-    (q: FaqQuestionItem) => {
-      const typeLabel = FAQ_TYPE_META[q.type]?.label || q.type.toUpperCase();
-      const parts: string[] = [
-        `Help me understand and walk through this ${typeLabel} question about "${q.topic}":`,
-      ];
-      if (q.type === 'ar') {
-        if (q.assertion) parts.push(`Assertion (A): ${q.assertion}`);
-        if (q.reason) parts.push(`Reason (R): ${q.reason}`);
-      }
-      if (q.casePassage) {
-        parts.push(`Scenario:\n${q.casePassage.slice(0, 1200)}`);
-      }
-      if (q.codingTitle) {
-        parts.push(`Coding Problem: ${q.codingTitle}`);
-      }
-      if (q.prompt) {
-        parts.push(`Question:\n${q.prompt}`);
-      }
-      if (q.options && q.options.length > 0 && (q.type === 'mcq' || q.type === 'msq' || q.type === 'ar')) {
-        parts.push(
-          `Options:\n${q.options
-            .map((opt, idx) => `${String.fromCharCode(65 + idx)}. ${opt}`)
-            .join('\n')}`
-        );
-      }
-      if (q.subQuestions && q.subQuestions.length > 0) {
-        parts.push(
-          `Sub-questions:\n${q.subQuestions
-            .map((sq, idx) => `${idx + 1}. ${sq.prompt}`)
-            .join('\n')}`
-        );
-      }
-      parts.push('Explain the core intuition, step-by-step reasoning, and key pitfalls clearly.');
-      onClose();
-      dispatchOpenEclipseWithPrompt(parts.join('\n\n'), true);
-    },
-    [onClose]
-  );
-
   const activeQuestion: FaqQuestionItem | null =
     session && session.questions[activeIndex] ? session.questions[activeIndex] : null;
+
+  const buildQuestionContextSummary = useCallback((q: FaqQuestionItem) => {
+    const typeLabel = FAQ_TYPE_META[q.type]?.label || q.type.toUpperCase();
+    const lines: string[] = [`Question Type: ${typeLabel} · Topic: ${q.topic}`];
+    if (q.type === 'ar') {
+      if (q.assertion) lines.push(`Assertion (A): ${q.assertion}`);
+      if (q.reason) lines.push(`Reason (R): ${q.reason}`);
+    }
+    if (q.casePassage) lines.push(`Scenario:\n${q.casePassage.slice(0, 1200)}`);
+    if (q.codingTitle) lines.push(`Coding Problem: ${q.codingTitle}`);
+    if (q.prompt) lines.push(`Prompt:\n${q.prompt}`);
+    if (q.options && q.options.length > 0 && (q.type === 'mcq' || q.type === 'msq' || q.type === 'ar')) {
+      lines.push(
+        `Options:\n${q.options
+          .map((opt, idx) => `${String.fromCharCode(65 + idx)}. ${opt}`)
+          .join('\n')}`
+      );
+    }
+    if (q.subQuestions && q.subQuestions.length > 0) {
+      lines.push(
+        `Sub-questions:\n${q.subQuestions.map((sq, idx) => `${idx + 1}. ${sq.prompt}`).join('\n')}`
+      );
+    }
+    return lines.join('\n\n');
+  }, []);
+
+  const sendInlineEclipseMessage = useCallback(
+    async (
+      rawUserPrompt: string,
+      opts?: {
+        displayUserText?: string;
+        questionRef?: FaqQuestionItem | null;
+        extraInstruction?: string;
+      }
+    ) => {
+      const trimmed = rawUserPrompt.trim();
+      if (!trimmed) return;
+      const targetQuestion = opts?.questionRef ?? activeQuestion;
+      const qLabel = targetQuestion
+        ? `Q${(session?.questions.findIndex((item) => item.id === targetQuestion.id) ?? activeIndex) + 1} · ${targetQuestion.topic}`
+        : workspaceTitle;
+
+      const userMsg: QuizEclipseMessage = {
+        id: `eq-u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        role: 'user',
+        content: opts?.displayUserText || trimmed,
+        questionLabel: qLabel,
+      };
+
+      const nextHistory: Array<{ role: 'user' | 'assistant'; content: string }> = eclipseMessages
+        .slice(-8)
+        .map((m) => ({
+          role: m.role === 'model' ? 'assistant' : 'user',
+          content: m.content,
+        }));
+
+      setEclipseDockOpen(true);
+      setEclipseFocusedTopic(qLabel);
+      setEclipseMessages((prev) => [...prev, userMsg]);
+      setEclipseInput('');
+      setEclipseLoading(true);
+
+      const reqToken = ++eclipseRequestTokenRef.current;
+
+      try {
+        const questionContext = targetQuestion ? buildQuestionContextSummary(targetQuestion) : '';
+        const compositePrompt = questionContext
+          ? `[Active Quiz Question Context]\n${questionContext}\n\n[Student Request]\n${trimmed}`
+          : trimmed;
+
+        const res = await callGeminiChat({
+          message: compositePrompt,
+          rawUserMessage: trimmed,
+          model: selectedModelId || 'gemini-3.5-flash-lite',
+          enableThinking: true,
+          sources: activeSources.map((s) => ({ title: s.title, content: s.content })),
+          history: nextHistory,
+          systemInstructionExtra: [
+            `You are ${eclipseName}, integrated directly below an active interactive Quiz ("${workspaceTitle}").`,
+            'Give crisp, high-clarity, source-grounded tutoring in clean Markdown/KaTeX.',
+            'Explain the core intuition, step-by-step reasoning, and common pitfalls cleanly without unnecessary filler.',
+            opts?.extraInstruction || '',
+          ]
+            .filter(Boolean)
+            .join(' '),
+          agentContext: {
+            agentName: eclipseName,
+            surface: 'eclipse',
+            workspaceName: workspaceTitle,
+            activeModel: selectedModelId,
+            hasSources: activeSources.length > 0,
+            hasOneNote: false,
+          },
+        });
+
+        if (eclipseRequestTokenRef.current !== reqToken) return;
+        const replyText =
+          (res.reply || '').trim() ||
+          res.error ||
+          'Unable to reach Eclipse right now. Please try again.';
+        setEclipseMessages((prev) => [
+          ...prev,
+          {
+            id: `eq-m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'model',
+            content: replyText,
+            questionLabel: qLabel,
+          },
+        ]);
+      } catch (err) {
+        if (eclipseRequestTokenRef.current !== reqToken) return;
+        setEclipseMessages((prev) => [
+          ...prev,
+          {
+            id: `eq-e-${Date.now()}`,
+            role: 'model',
+            content:
+              err instanceof Error
+                ? `⚠️ ${err.message}`
+                : '⚠️ Unable to generate a response right now.',
+            questionLabel: qLabel,
+          },
+        ]);
+      } finally {
+        if (eclipseRequestTokenRef.current === reqToken) {
+          setEclipseLoading(false);
+        }
+      }
+    },
+    [
+      activeIndex,
+      activeQuestion,
+      activeSources,
+      buildQuestionContextSummary,
+      eclipseMessages,
+      eclipseName,
+      selectedModelId,
+      session?.questions,
+      workspaceTitle,
+    ]
+  );
+
+  const handleStopEclipse = useCallback(() => {
+    eclipseRequestTokenRef.current += 1;
+    setEclipseLoading(false);
+  }, []);
+
+  // Open floating horizontal Eclipse Agent directly below the Quiz without closing Quiz
+  const handleAskEclipseForQuestion = useCallback(
+    (q: FaqQuestionItem, style: 'full' | 'hint' | 'steps' = 'full') => {
+      const qNum = (session?.questions.findIndex((item) => item.id === q.id) ?? activeIndex) + 1;
+      const typeLabel = FAQ_TYPE_META[q.type]?.label || q.type.toUpperCase();
+      const requestLine =
+        style === 'hint'
+          ? `Give me a concise directional hint for Q${qNum} (${typeLabel}: ${q.topic}) without immediately giving away the final answer.`
+          : style === 'steps'
+          ? `Break down Q${qNum} (${typeLabel}: ${q.topic}) step by step and point out the key trap to watch out for.`
+          : `Walk me through Q${qNum} (${typeLabel}: ${q.topic}) — explain the core intuition, reasoning, and key pitfalls clearly.`;
+      void sendInlineEclipseMessage(requestLine, {
+        displayUserText:
+          style === 'hint'
+            ? `Hint for Q${qNum} · ${q.topic}`
+            : style === 'steps'
+            ? `Step-by-step for Q${qNum} · ${q.topic}`
+            : `Explain Q${qNum} · ${q.topic}`,
+        questionRef: q,
+        extraInstruction:
+          style === 'hint'
+            ? 'Provide only a helpful conceptual nudge / hint — DO NOT reveal the final option or exact blank answer.'
+            : undefined,
+      });
+    },
+    [activeIndex, sendInlineEclipseMessage, session?.questions]
+  );
+
+  const normalizeBlankAnswer = (raw: string): string =>
+    raw
+      .trim()
+      .toLowerCase()
+      .replace(/[`'".,;:!?()[\]{}]/g, '')
+      .replace(/\s+/g, ' ');
+
+  const isBlankSlotCorrect = useCallback((q: FaqQuestionItem, slotIdx: number, userVal: string): boolean => {
+    const cleanedUser = normalizeBlankAnswer(userVal);
+    if (!cleanedUser) return false;
+    const expectedList = q.blankAnswers && q.blankAnswers.length > 0 ? q.blankAnswers : q.answer ? [q.answer] : [];
+    const primaryExpected = expectedList[slotIdx] ?? expectedList[0] ?? '';
+    const acceptable = q.acceptableAnswers?.[slotIdx] || [];
+    const candidates = [primaryExpected, ...acceptable].map(normalizeBlankAnswer).filter(Boolean);
+    return candidates.includes(cleanedUser);
+  }, []);
 
   const isQuestionCorrect = useCallback(
     (q: FaqQuestionItem): boolean | null => {
@@ -353,6 +560,14 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
       if (q.type === 'tf') {
         return tfDrafts[q.id] === Boolean(q.correctBoolean);
       }
+      if (q.type === 'fib') {
+        const expectedCount = Math.max(1, (q.blankAnswers || []).length);
+        const userValues = fibDrafts[q.id] || [];
+        for (let i = 0; i < expectedCount; i++) {
+          if (!isBlankSlotCorrect(q, i, userValues[i] || '')) return false;
+        }
+        return true;
+      }
       if (q.type === 'msq') {
         const picked = [...(msqDrafts[q.id] || [])].sort((a, b) => a - b);
         const expected = [...(q.correctIndices || [])].sort((a, b) => a - b);
@@ -363,7 +578,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
       }
       return null;
     },
-    [submittedObjective, mcqDrafts, tfDrafts, msqDrafts, hiddenEvalMap]
+    [submittedObjective, mcqDrafts, tfDrafts, fibDrafts, msqDrafts, hiddenEvalMap, isBlankSlotCorrect]
   );
 
   const sessionStats = useMemo(() => {
@@ -465,12 +680,12 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
                   : 'border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-800'
               }`}
             >
-              Select All (7)
+              Select All ({ALL_FAQ_TYPES.length})
             </button>
             <button
               type="button"
               onClick={() =>
-                setSelectedTypes(['mcq', 'msq', 'tf', 'ar', 'qna', 'case_study'])
+                setSelectedTypes(['mcq', 'msq', 'tf', 'ar', 'fib', 'qna', 'case_study'])
               }
               className={`px-2.5 py-1 rounded-lg border font-medium transition cursor-pointer ${
                 darkMode
@@ -550,15 +765,15 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
         </div>
       </div>
 
-      {/* Size of FAQ + Topic Coverage Mix */}
+      {/* Size of Quiz + Topic Coverage Mix */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Size of FAQ */}
+        {/* Size of Quiz */}
         <div className={`rounded-xl border p-4 space-y-3 ${subtleCardClass}`}>
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider">Size of FAQ</h4>
+              <h4 className="text-xs font-bold uppercase tracking-wider">Size of Quiz</h4>
               <p className={`text-xs mt-0.5 ${mutedTextClass}`}>
-                Select exact question count (1–20)
+                Select exact question count (1–50)
               </p>
             </div>
             <span className="text-sm font-mono font-bold tabular-nums" style={{ color: accentText }}>
@@ -566,7 +781,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {SIZE_PRESETS.map((preset) => {
               const active = faqCount === preset;
               return (
@@ -574,7 +789,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
                   key={preset}
                   type="button"
                   onClick={() => setFaqCount(preset)}
-                  className={`px-3 py-1.5 rounded-lg border text-xs font-mono font-bold transition cursor-pointer ${
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold transition cursor-pointer tabular-nums ${
                     active
                       ? 'text-slate-950 border-transparent shadow-xs'
                       : darkMode
@@ -596,7 +811,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
               <button
                 type="button"
                 onClick={() => setFaqCount((c) => Math.max(1, c - 1))}
-                aria-label="Decrease FAQ count"
+                aria-label="Decrease Quiz count"
                 className={`p-1.5 transition cursor-pointer ${
                   darkMode ? 'hover:bg-white/10 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
                 }`}
@@ -606,21 +821,21 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
               <input
                 type="number"
                 min={1}
-                max={20}
+                max={50}
                 value={faqCount}
                 onChange={(e) => {
                   const val = Number(e.target.value);
                   if (Number.isFinite(val)) {
-                    setFaqCount(Math.min(20, Math.max(1, Math.round(val))));
+                    setFaqCount(Math.min(50, Math.max(1, Math.round(val))));
                   }
                 }}
-                aria-label="Custom FAQ count"
+                aria-label="Custom Quiz count"
                 className="w-11 text-center bg-transparent text-xs font-mono font-bold focus:outline-none tabular-nums"
               />
               <button
                 type="button"
-                onClick={() => setFaqCount((c) => Math.min(20, c + 1))}
-                aria-label="Increase FAQ count"
+                onClick={() => setFaqCount((c) => Math.min(50, c + 1))}
+                aria-label="Increase Quiz count"
                 className={`p-1.5 transition cursor-pointer ${
                   darkMode ? 'hover:bg-white/10 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
                 }`}
@@ -751,7 +966,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
               type="button"
               onClick={handleStopGenerate}
               className="px-4 py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/45 text-rose-300 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
-              title="Stop FAQ generation"
+              title="Stop Quiz generation"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
               <span>Stop</span>
@@ -769,12 +984,12 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
             {isGenerating ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Building {faqCount} Source Questions...</span>
+                <span>Building {faqCount} Quiz Questions...</span>
               </>
             ) : (
               <>
                 <Sparkles className="w-4 h-4" />
-                <span>Generate Source FAQ ({faqCount})</span>
+                <span>Generate Quiz ({faqCount})</span>
               </>
             )}
           </button>
@@ -1105,6 +1320,138 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
             )}
           </motion.div>
         )}
+      </div>
+    );
+  };
+
+  const renderFillInBlank = (q: FaqQuestionItem) => {
+    const expectedList =
+      q.blankAnswers && q.blankAnswers.length > 0 ? q.blankAnswers : q.answer ? [q.answer] : ['answer'];
+    const draftValues = fibDrafts[q.id] || [];
+    const isSubmitted = Boolean(submittedObjective[q.id]);
+    const verdict = isQuestionCorrect(q);
+    const canSubmit = expectedList.every((_, idx) => Boolean((draftValues[idx] || '').trim()));
+
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {expectedList.map((expectedAns, slotIdx) => {
+            const val = draftValues[slotIdx] || '';
+            const slotRight = isSubmitted ? isBlankSlotCorrect(q, slotIdx, val) : null;
+            return (
+              <div key={slotIdx} className="space-y-1.5">
+                <label
+                  htmlFor={`quiz-fib-${q.id}-${slotIdx}`}
+                  className={`block text-[11px] font-mono font-bold uppercase tracking-wider ${mutedTextClass}`}
+                >
+                  {expectedList.length > 1 ? `Blank ${slotIdx + 1}` : 'Your Answer'}
+                </label>
+                <input
+                  id={`quiz-fib-${q.id}-${slotIdx}`}
+                  type="text"
+                  disabled={isSubmitted}
+                  value={val}
+                  onChange={(e) => {
+                    const next = [...draftValues];
+                    next[slotIdx] = e.target.value;
+                    setFibDrafts((prev) => ({ ...prev, [q.id]: next }));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && canSubmit && !isSubmitted) {
+                      e.preventDefault();
+                      setSubmittedObjective((prev) => ({ ...prev, [q.id]: true }));
+                    }
+                  }}
+                  placeholder={`Type exact term${expectedList.length > 1 ? ` #${slotIdx + 1}` : ''}...`}
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm font-medium focus:outline-none transition ${
+                    isSubmitted
+                      ? slotRight
+                        ? darkMode
+                          ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-100'
+                          : 'bg-emerald-50 border-emerald-500 text-emerald-950'
+                        : darkMode
+                        ? 'bg-rose-500/15 border-rose-400/50 text-rose-100'
+                        : 'bg-rose-50 border-rose-500 text-rose-950'
+                      : darkMode
+                      ? 'bg-white/[0.04] border-white/15 text-slate-100 placeholder:text-slate-500 focus:border-white/35'
+                      : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-500'
+                  }`}
+                />
+                {isSubmitted && !slotRight && (
+                  <div className="text-[11px] font-medium text-emerald-400">
+                    Expected: <span className="font-mono font-bold">{expectedAns}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          {!isSubmitted ? (
+            <button
+              type="button"
+              disabled={!canSubmit}
+              onClick={() => setSubmittedObjective((prev) => ({ ...prev, [q.id]: true }))}
+              style={{
+                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+              }}
+              className="px-4 py-2 rounded-xl text-slate-950 font-bold text-xs shadow transition hover:opacity-95 active:scale-[0.98] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Check Blank{expectedList.length > 1 ? 's' : ''}</span>
+            </button>
+          ) : (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: MODAL_EASE }}
+              className="w-full"
+            >
+              <div
+                className={`p-3.5 rounded-xl border space-y-2 ${
+                  verdict
+                    ? darkMode
+                      ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-100'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                    : darkMode
+                    ? 'bg-rose-500/10 border-rose-500/35 text-rose-100'
+                    : 'bg-rose-50 border-rose-300 text-rose-950'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    {verdict ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span>Correct</span>
+                      </>
+                    ) : (
+                      <>
+                        <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                        <span>Expected: {expectedList.join(' · ')}</span>
+                      </>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSubmittedObjective((prev) => ({ ...prev, [q.id]: false }))}
+                    className={`text-[11px] font-medium px-2 py-0.5 rounded transition cursor-pointer ${
+                      darkMode ? 'hover:bg-white/10 text-slate-300' : 'hover:bg-black/5 text-slate-700'
+                    }`}
+                  >
+                    Retry
+                  </button>
+                </div>
+                {q.explanation && (
+                  <div className="text-xs sm:text-sm leading-relaxed pt-1 border-t border-current/10">
+                    <MarkdownRenderer content={q.explanation} darkMode={darkMode} />
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </div>
       </div>
     );
   };
@@ -1870,20 +2217,26 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
                   <span className="font-semibold">{activeQuestion.topic}</span>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleAskEclipseForQuestion(activeQuestion)}
-                  className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0 hover:scale-[1.02] active:scale-[0.98] ${
-                    darkMode
-                      ? 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-slate-100'
-                      : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-900 shadow-xs'
-                  }`}
-                  style={{ borderColor: `${activePalette.primary}55` }}
-                  title="Open Eclipse Agent and ask about this question"
-                >
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
-                  <span>Ask Eclipse</span>
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleAskEclipseForQuestion(activeQuestion)}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0 hover:scale-[1.02] active:scale-[0.98] ${
+                      eclipseDockOpen
+                        ? darkMode
+                          ? 'bg-white/[0.12] border-white/30 text-white'
+                          : 'bg-slate-900/[0.08] border-slate-400 text-slate-950 shadow-xs'
+                        : darkMode
+                        ? 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15 text-slate-100'
+                        : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-900 shadow-xs'
+                    }`}
+                    style={{ borderColor: `${activePalette.primary}${eclipseDockOpen ? 'aa' : '55'}` }}
+                    title={`Open ${eclipseName} directly below Quiz without closing your session`}
+                  >
+                    <EclipseMoonIcon size={14} />
+                    <span>Ask {eclipseName}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Prompt Title & Statement */}
@@ -1910,6 +2263,7 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
                 renderObjectiveOptions(activeQuestion)}
 
               {activeQuestion.type === 'tf' && renderTrueFalse(activeQuestion)}
+              {activeQuestion.type === 'fib' && renderFillInBlank(activeQuestion)}
               {activeQuestion.type === 'qna' && renderQna(activeQuestion)}
               {activeQuestion.type === 'case_study' && renderCaseStudy(activeQuestion)}
               {activeQuestion.type === 'coding' && renderCodingChallenge(activeQuestion)}
@@ -2063,16 +2417,19 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
           onClick={onClose}
           role="dialog"
           aria-modal="true"
-          aria-label="Source FAQ Studio Lab"
-          className={`fixed inset-0 z-[140] bg-black/75 ${isLowEndMode ? '' : 'backdrop-blur-md'} flex items-center justify-center p-3 sm:p-5`}
+          aria-label="Quiz Studio Lab"
+          className={`fixed inset-0 z-[140] bg-black/75 ${isLowEndMode ? '' : 'backdrop-blur-md'} flex flex-col items-center justify-center gap-3 p-3 sm:p-5 overflow-hidden`}
         >
+          {/* Selected Quiz Modal Card */}
           <motion.div
             initial={{ opacity: 0, scale: 0.965, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.965, y: 10 }}
             transition={{ duration: 0.24, ease: MODAL_EASE }}
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-5xl max-h-[90dvh] rounded-2xl border flex flex-col overflow-hidden ${surfacePanelClass}`}
+            className={`w-full max-w-5xl rounded-2xl border flex flex-col overflow-hidden transition-[max-height] duration-300 ease-out ${
+              eclipseDockOpen ? 'max-h-[54dvh] sm:max-h-[56dvh]' : 'max-h-[90dvh]'
+            } ${surfacePanelClass}`}
           >
             {/* Modal Top Header */}
             <div
@@ -2089,36 +2446,68 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-sm sm:text-base font-bold truncate">
-                    {viewMode === 'session' && session ? session.title : `${workspaceTitle} — Source FAQ Lab`}
+                    {viewMode === 'session' && session ? session.title : `${workspaceTitle} — Quiz Lab`}
                   </h3>
                   <p className={`text-[11px] truncate ${mutedTextClass}`}>
                     {viewMode === 'session' && session
                       ? `${session.questions.length} Questions · ${session.sourceCount} Grounded Sources${session.modelUsed ? ` · ${session.modelUsed}` : ''}`
-                      : 'Interactive MCQ, MSQ, T/F, Assertion & Reason, QnA, Case Study & Coding IDE'}
+                      : 'Interactive MCQ, MSQ, T/F, A&R, Fill in the Blank, QnA, Case Study & Coding IDE'}
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
                 {viewMode === 'session' && (
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('configure')}
-                    className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                      darkMode
-                        ? 'border-white/15 bg-white/5 hover:bg-white/10 text-slate-200'
-                        : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-800'
-                    }`}
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Configure New</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (eclipseDockOpen) {
+                          setEclipseDockOpen(false);
+                        } else if (activeQuestion) {
+                          if (eclipseMessages.length === 0) {
+                            handleAskEclipseForQuestion(activeQuestion);
+                          } else {
+                            setEclipseDockOpen(true);
+                          }
+                        } else {
+                          setEclipseDockOpen(true);
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                        eclipseDockOpen
+                          ? darkMode
+                            ? 'border-white/30 bg-white/15 text-white'
+                            : 'border-slate-400 bg-slate-200 text-slate-950'
+                          : darkMode
+                          ? 'border-white/15 bg-white/5 hover:bg-white/10 text-slate-200'
+                          : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-800'
+                      }`}
+                      title={`Toggle ${eclipseName} below Quiz`}
+                    >
+                      <EclipseMoonIcon size={14} />
+                      <span className="hidden sm:inline">{eclipseName}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('configure')}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                        darkMode
+                          ? 'border-white/15 bg-white/5 hover:bg-white/10 text-slate-200'
+                          : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-800'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Configure New</span>
+                    </button>
+                  </>
                 )}
 
                 <button
                   type="button"
                   onClick={onClose}
-                  aria-label="Close Source FAQ Lab"
+                  aria-label="Close Quiz Lab"
                   className={`p-1.5 rounded-xl border transition cursor-pointer ${
                     darkMode
                       ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
@@ -2135,6 +2524,260 @@ export const SourceFaqModal: React.FC<SourceFaqModalProps> = ({
               {viewMode === 'configure' ? renderConfigurator() : renderSession()}
             </AnimatePresence>
           </motion.div>
+
+          {/* Floating Horizontal Eclipse Agent Block — Opens Directly Below Quiz Without Closing It */}
+          <AnimatePresence>
+            {eclipseDockOpen && (
+              <motion.div
+                key="quiz-eclipse-floating-dock"
+                initial={{ opacity: 0, y: 18, scale: 0.975 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 16, scale: 0.975 }}
+                transition={{ duration: isLowEndMode ? 0.12 : 0.28, ease: MODAL_EASE }}
+                onClick={(e) => e.stopPropagation()}
+                role="region"
+                aria-label={`${eclipseName} Quiz Assistant`}
+                className={`w-full max-w-5xl rounded-2xl border overflow-hidden liquid-glass flex flex-col md:flex-row items-stretch h-[31dvh] min-h-[210px] max-h-[290px] ${
+                  darkMode
+                    ? 'bg-slate-950/92 border-white/20 text-slate-100 shadow-2xl shadow-black/80'
+                    : 'bg-white/95 border-slate-200/95 text-slate-900 shadow-2xl shadow-slate-900/15'
+                }`}
+                style={{
+                  borderColor: `${activePalette.primary}45`,
+                  boxShadow: `0 20px 50px -12px rgba(0,0,0,0.55), 0 0 0 1px ${activePalette.primary}22`,
+                }}
+              >
+                {/* Left Horizontal Column: Eclipse Identity, Current Q Sync & Controls */}
+                <div
+                  className={`md:w-60 shrink-0 px-4 py-3 border-b md:border-b-0 md:border-r flex md:flex-col items-center md:items-stretch justify-between gap-2.5 ${
+                    darkMode ? 'border-white/10 bg-white/[0.03]' : 'border-slate-200/80 bg-slate-50/80'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className="p-2 rounded-xl border shrink-0 flex items-center justify-center"
+                      style={{
+                        backgroundColor: `${activePalette.primary}1a`,
+                        borderColor: `${activePalette.primary}45`,
+                      }}
+                    >
+                      <EclipseMoonIcon size={18} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold truncate">{eclipseName}</span>
+                        <span className={`text-[10px] ${mutedTextClass}`}>· Live</span>
+                      </div>
+                      <p className={`text-[11px] truncate ${mutedTextClass}`}>
+                        {activeQuestion
+                          ? `Q${activeIndex + 1} · ${activeQuestion.topic}`
+                          : eclipseFocusedTopic || workspaceTitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex md:flex-col items-center md:items-stretch gap-1.5 shrink-0">
+                    {activeQuestion && (
+                      <button
+                        type="button"
+                        disabled={eclipseLoading}
+                        onClick={() => handleAskEclipseForQuestion(activeQuestion, 'full')}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold text-left truncate transition cursor-pointer disabled:opacity-45 ${
+                          darkMode
+                            ? 'border-white/12 bg-white/5 hover:bg-white/10 text-slate-200'
+                            : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-800'
+                        }`}
+                        title="Ask Eclipse about the currently selected Quiz question"
+                      >
+                        Explain Q{activeIndex + 1}
+                      </button>
+                    )}
+                    <div className="flex items-center gap-1.5">
+                      {eclipseMessages.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleStopEclipse();
+                            setEclipseMessages([]);
+                          }}
+                          className={`flex-1 px-2 py-1.5 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1 transition cursor-pointer ${
+                            darkMode
+                              ? 'border-white/10 bg-white/[0.03] hover:bg-white/10 text-slate-300'
+                              : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-700'
+                          }`}
+                          title="Clear messages"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span className="hidden md:inline">Clear</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleStopEclipse();
+                          setEclipseDockOpen(false);
+                        }}
+                        aria-label={`Close ${eclipseName} panel`}
+                        className={`flex-1 px-2 py-1.5 rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1 transition cursor-pointer ${
+                          darkMode
+                            ? 'border-white/10 bg-white/[0.03] hover:bg-white/10 text-slate-300'
+                            : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Hide</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Middle Horizontal Column: Streaming Conversation Thread */}
+                <div className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain p-3.5 space-y-2.5">
+                  {eclipseMessages.length === 0 ? (
+                    <div className={`h-full flex items-center justify-center text-center text-xs px-4 ${mutedTextClass}`}>
+                      Ask {eclipseName} for intuition, hints, or step-by-step explanations while your Quiz remains open above.
+                    </div>
+                  ) : (
+                    eclipseMessages.map((msg) => (
+                      <motion.div
+                        key={msg.id}
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.18, ease: MODAL_EASE }}
+                        className={`rounded-xl px-3 py-2 border text-xs leading-relaxed ${
+                          msg.role === 'user'
+                            ? darkMode
+                              ? 'bg-white/[0.06] border-white/15 text-slate-100 ml-8'
+                              : 'bg-slate-100 border-slate-300 text-slate-900 ml-8'
+                            : darkMode
+                            ? 'bg-white/[0.03] border-white/10 text-slate-200 mr-4'
+                            : 'bg-white border-slate-200 text-slate-800 mr-4 shadow-xs'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span
+                            className="text-[10.5px] font-bold"
+                            style={{ color: msg.role === 'model' ? accentText : undefined }}
+                          >
+                            {msg.role === 'model' ? eclipseName : 'You'}
+                          </span>
+                          {msg.questionLabel && (
+                            <span className={`text-[10px] truncate ${mutedTextClass}`}>
+                              {msg.questionLabel}
+                            </span>
+                          )}
+                        </div>
+                        {msg.role === 'model' ? (
+                          <div className="text-xs leading-relaxed">
+                            <MarkdownRenderer content={msg.content} darkMode={darkMode} />
+                          </div>
+                        ) : (
+                          <p className="m-0 text-xs">{msg.content}</p>
+                        )}
+                      </motion.div>
+                    ))
+                  )}
+
+                  {eclipseLoading && (
+                    <div
+                      className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs ${
+                        darkMode
+                          ? 'bg-white/[0.03] border-white/10 text-slate-300'
+                          : 'bg-slate-50 border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: activePalette.primary }} />
+                      <span>{eclipseName} is thinking...</span>
+                    </div>
+                  )}
+                  <div ref={eclipseMessagesEndRef} />
+                </div>
+
+                {/* Right Horizontal Column: Quick Prompts & Message Input */}
+                <div
+                  className={`md:w-72 shrink-0 p-3 border-t md:border-t-0 md:border-l flex flex-col justify-between gap-2 ${
+                    darkMode ? 'border-white/10 bg-white/[0.02]' : 'border-slate-200/80 bg-slate-50/60'
+                  }`}
+                >
+                  {activeQuestion && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={eclipseLoading}
+                        onClick={() => handleAskEclipseForQuestion(activeQuestion, 'hint')}
+                        className={`flex-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer disabled:opacity-45 ${
+                          darkMode
+                            ? 'border-white/12 bg-white/5 hover:bg-white/10 text-slate-300'
+                            : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        Hint Only
+                      </button>
+                      <button
+                        type="button"
+                        disabled={eclipseLoading}
+                        onClick={() => handleAskEclipseForQuestion(activeQuestion, 'steps')}
+                        className={`flex-1 px-2 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer disabled:opacity-45 ${
+                          darkMode
+                            ? 'border-white/12 bg-white/5 hover:bg-white/10 text-slate-300'
+                            : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        Step-by-Step
+                      </button>
+                    </div>
+                  )}
+
+                  <textarea
+                    ref={eclipseInputRef}
+                    rows={2}
+                    value={eclipseInput}
+                    onChange={(e) => setEclipseInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        if (!eclipseLoading && eclipseInput.trim()) {
+                          void sendInlineEclipseMessage(eclipseInput);
+                        }
+                      }
+                    }}
+                    placeholder={`Ask ${eclipseName} a follow-up...`}
+                    className={`w-full flex-1 min-h-[54px] resize-none rounded-xl border px-3 py-2 text-xs leading-relaxed focus:outline-none transition ${
+                      darkMode
+                        ? 'bg-white/[0.04] border-white/15 text-slate-100 placeholder:text-slate-500 focus:border-white/30'
+                        : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-slate-500'
+                    }`}
+                  />
+
+                  <div className="flex items-center justify-end gap-1.5">
+                    {eclipseLoading ? (
+                      <button
+                        type="button"
+                        onClick={handleStopEclipse}
+                        className="w-full py-1.5 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/45 text-rose-300 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Square className="w-3 h-3 fill-current" />
+                        <span>Stop</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!eclipseInput.trim()}
+                        onClick={() => void sendInlineEclipseMessage(eclipseInput)}
+                        style={{
+                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        }}
+                        className="w-full py-1.5 px-3 rounded-xl text-slate-950 font-bold text-xs shadow flex items-center justify-center gap-1.5 hover:opacity-95 active:scale-[0.98] transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                        <span>Ask {eclipseName}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </motion.div>
       )}
     </AnimatePresence>,

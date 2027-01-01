@@ -2444,7 +2444,7 @@ function parseClientFaqQuestionsRaw(rawText: string): Array<Record<string, any>>
 }
 
 /**
- * Interactive Source FAQ Lab Generator (MCQ, MSQ, T/F, A&R, QnA, Case Study, Coding + 12 Hidden Tests).
+ * Interactive Quiz Lab Generator (MCQ, MSQ, T/F, A&R, Fill in the Blank, QnA, Case Study, Coding + 12 Hidden Tests).
  */
 export async function generateInteractiveSourceFaq(options: {
   sources: Array<{ title: string; content: string }>;
@@ -2453,14 +2453,16 @@ export async function generateInteractiveSourceFaq(options: {
   model?: string;
   signal?: AbortSignal;
 }): Promise<SourceFaqSession> {
-  const { sources, title = 'Source FAQ Assessment', config, model, signal } = options;
+  const { sources, title = 'Quiz Assessment', config, model, signal } = options;
   if (signal?.aborted) {
     throw new DOMException('Generation stopped by user', 'AbortError');
   }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    throw new Error('Offline: Generating a Source FAQ requires an internet connection.');
+    throw new Error('Offline: Generating a Quiz requires an internet connection.');
   }
   const apiKey = getActiveGeminiApiKey();
+  const count = Math.min(50, Math.max(1, Math.round(config.count || 8)));
+  const requestTimeoutMs = Math.max(220000, count * 7500);
 
   const backendRes = await postBackendJson<{ session: SourceFaqSession }>(
     '/api/gemini/faq',
@@ -2468,13 +2470,13 @@ export async function generateInteractiveSourceFaq(options: {
       sources,
       title,
       types: config.types,
-      count: config.count,
+      count,
       difficultyMix: config.difficultyMix,
       codingLanguage: config.codingLanguage,
       model,
     },
     apiKey,
-    220000,
+    requestTimeoutMs,
     signal
   );
 
@@ -2500,66 +2502,104 @@ export async function generateInteractiveSourceFaq(options: {
   const combinedSources = sources
     .map((s, idx) => `[Source ${idx + 1}: ${s.title}]\n${s.content}`)
     .join('\n\n');
-  const selectedTypes = config.types.length ? config.types : (['mcq', 'msq', 'tf', 'ar', 'qna', 'case_study'] as FaqQuestionType[]);
-  const count = Math.min(20, Math.max(1, Math.round(config.count || 8)));
+  const selectedTypes = config.types.length
+    ? config.types
+    : (['mcq', 'msq', 'tf', 'ar', 'fib', 'qna', 'case_study'] as FaqQuestionType[]);
 
-  const prompt =
-    `Generate an interactive Source FAQ JSON object {"questions": [...]} of EXACTLY ${count} distinct, non-repetitive questions grounded strictly in the provided sources.\n` +
-    `Question types to include across the set: ${selectedTypes.join(', ')}.\n` +
-    `Difficulty mix: ${config.difficultyMix} (always include both hard/vast synthesis AND easy core foundations; zero duplicates or out-of-context items).\n` +
-    `FIELD RULES PER TYPE:\n` +
-    `- Every question MUST include: "type" (one of ${selectedTypes.join(', ')}), "difficulty" ("easy"|"medium"|"hard"), "topic", and "prompt".\n` +
-    `- "qna": clear question in "prompt", structured 2-4 paragraph Markdown/KaTeX "answer", and 3-5 "keyPoints" strings.\n` +
-    `- "mcq": 4 "options", 0-based "correctIndex", and "explanation".\n` +
-    `- "msq": 4-5 "options", "correctIndices" array, and "explanation".\n` +
-    `- "tf": statement in "prompt", boolean "correctBoolean", and "explanation".\n` +
-    `- "ar": "assertion", "reason", exact 4 A&R "options", "correctIndex", and "explanation".\n` +
-    `- "case_study": "casePassage", "prompt", and "subQuestions" ([{id, prompt, answer}]).\n` +
-    `- "coding": codingTitle, codingLanguage (${config.codingLanguage}), prompt, inputFormat, outputFormat, operations[], constraints[], starterCode, sampleTestCases (2-3), hiddenTestCases (exact 12), and optimalSolution{language,code,timeComplexity,spaceComplexity,explanation}.\n\n` +
-    `SOURCES:\n${combinedSources}`;
-
-  const restResult = await callDirectGoogleRest({
-    apiKey,
-    model: model || 'gemini-3.5-flash-lite',
-    enableThinking: true,
-    generationConfig: {
-      responseMimeType: 'application/json',
-      maxOutputTokens: 24576,
-      thinkingConfig: {
-        thinkingLevel: model === 'gemini-4-argon' || model === 'gemini-4-neon' ? 'MEDIUM' : 'LOW',
-      },
-    },
-    timeoutMs: 195000,
-    signal,
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    systemInstruction:
-      'You are an academic assessment architect. Return strictly valid JSON object {"questions": [...]} matching the Source FAQ schema.',
-  });
-
-  const allowedSet = new Set<FaqQuestionType>(['mcq', 'msq', 'tf', 'ar', 'qna', 'case_study', 'coding']);
+  const allowedSet = new Set<FaqQuestionType>(['mcq', 'msq', 'tf', 'ar', 'fib', 'qna', 'case_study', 'coding']);
   const normalizeType = (raw: unknown, fallback: FaqQuestionType): FaqQuestionType => {
     const cleaned = String(raw || '').trim().toLowerCase();
     if (allowedSet.has(cleaned as FaqQuestionType)) return cleaned as FaqQuestionType;
     if (cleaned === 'q&a' || cleaned === 'qa' || cleaned === 'short_answer' || cleaned === 'long_answer' || cleaned === 'subjective') return 'qna';
     if (cleaned === 'true_false' || cleaned === 't/f') return 'tf';
     if (cleaned === 'assertion_reason' || cleaned === 'a&r') return 'ar';
+    if (cleaned === 'fill_in_the_blank' || cleaned === 'fill_in_blank' || cleaned === 'fill_blank' || cleaned === 'fill-in-the-blank' || cleaned === 'cloze' || cleaned === 'blank') return 'fib';
     if (cleaned === 'case-study' || cleaned === 'case study') return 'case_study';
     return fallback;
   };
 
-  const rawItems = parseClientFaqQuestionsRaw(restResult.text).slice(0, count);
-  const normalizedQuestions = rawItems
+  const collectedRaw: any[] = [];
+  const maxChunk = selectedTypes.includes('coding') ? 8 : 15;
+  let lastModelUsed = model || 'gemini-3.5-flash-lite';
+
+  while (collectedRaw.length < count && !signal?.aborted) {
+    const batchCount = Math.min(count - collectedRaw.length, maxChunk);
+    const avoidTopics = collectedRaw
+      .map((item) => `${String(item?.topic || '').trim()}: ${String(item?.prompt || '').trim().slice(0, 90)}`)
+      .slice(-40);
+    const avoidBlock =
+      avoidTopics.length > 0
+        ? `\nAvoid repeating these already covered questions:\n- ${avoidTopics.join('\n- ')}\n`
+        : '';
+
+    const prompt =
+      `Generate an interactive Quiz JSON object {"questions": [...]} of EXACTLY ${batchCount} distinct, non-repetitive questions grounded strictly in the provided sources.\n` +
+      `Question types to include across the set: ${selectedTypes.join(', ')}.\n` +
+      `Difficulty mix: ${config.difficultyMix} (always include both hard/vast synthesis AND easy core foundations; zero duplicates or out-of-context items).${avoidBlock}\n` +
+      `FIELD RULES PER TYPE:\n` +
+      `- Every question MUST include: "type" (one of ${selectedTypes.join(', ')}), "difficulty" ("easy"|"medium"|"hard"), "topic", and "prompt".\n` +
+      `- "fib": statement in "prompt" containing 1-2 blanks marked strictly as "___", array "blankAnswers" matching each "___" in order, optional "acceptableAnswers", and grounded "explanation".\n` +
+      `- "qna": clear question in "prompt", structured 2-4 paragraph Markdown/KaTeX "answer", and 3-5 "keyPoints" strings.\n` +
+      `- "mcq": 4 "options", 0-based "correctIndex", and "explanation".\n` +
+      `- "msq": 4-5 "options", "correctIndices" array, and "explanation".\n` +
+      `- "tf": statement in "prompt", boolean "correctBoolean", and "explanation".\n` +
+      `- "ar": "assertion", "reason", exact 4 A&R "options", "correctIndex", and "explanation".\n` +
+      `- "case_study": "casePassage", "prompt", and "subQuestions" ([{id, prompt, answer}]).\n` +
+      `- "coding": codingTitle, codingLanguage (${config.codingLanguage}), prompt, inputFormat, outputFormat, operations[], constraints[], starterCode, sampleTestCases (2-3), hiddenTestCases (exact 12), and optimalSolution{language,code,timeComplexity,spaceComplexity,explanation}.\n\n` +
+      `SOURCES:\n${combinedSources}`;
+
+    const restResult = await callDirectGoogleRest({
+      apiKey,
+      model: model || 'gemini-3.5-flash-lite',
+      enableThinking: true,
+      generationConfig: {
+        responseMimeType: 'application/json',
+        maxOutputTokens: 32768,
+        thinkingConfig: {
+          thinkingLevel: model === 'gemini-4-argon' || model === 'gemini-4-neon' ? 'MEDIUM' : 'LOW',
+        },
+      },
+      timeoutMs: 195000,
+      signal,
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      systemInstruction:
+        'You are an academic assessment architect. Return strictly valid JSON object {"questions": [...]} matching the Quiz schema.',
+    });
+    lastModelUsed = restResult.modelUsed;
+    const chunkItems = parseClientFaqQuestionsRaw(restResult.text);
+    if (chunkItems.length === 0) break;
+    for (const item of chunkItems) {
+      if (collectedRaw.length >= count) break;
+      collectedRaw.push(item);
+    }
+  }
+
+  const normalizedQuestions = collectedRaw
+    .slice(0, count)
     .map((q, idx) => {
       const qType = normalizeType(q?.type, selectedTypes[idx % selectedTypes.length]);
       const promptStr = String(q?.prompt || q?.question || q?.query || q?.statement || '').trim();
       const answerStr = String(q?.answer || q?.response || q?.explanation || '').trim();
       if (!promptStr && !answerStr && !q?.assertion) return null;
+      const blankAnswers =
+        qType === 'fib'
+          ? Array.isArray(q?.blankAnswers) && q.blankAnswers.length > 0
+            ? q.blankAnswers.map((b: unknown) => String(b || '').trim()).filter(Boolean)
+            : answerStr
+            ? [answerStr]
+            : ['key concept']
+          : q?.blankAnswers;
       return {
         ...q,
         type: qType,
         id: String(q?.id || `faq-q-${idx + 1}`),
         topic: String(q?.topic || `Topic ${idx + 1}`),
-        prompt: promptStr || String(q?.assertion || `Question ${idx + 1}`),
+        prompt:
+          qType === 'fib' && promptStr && !/_{2,}/.test(promptStr)
+            ? `${promptStr.replace(/[:.\s]+$/, '')}: ___`
+            : promptStr || String(q?.assertion || `Question ${idx + 1}`),
+        blankAnswers,
+        acceptableAnswers: qType === 'fib' && Array.isArray(q?.acceptableAnswers) ? q.acceptableAnswers : q?.acceptableAnswers,
         answer: qType === 'qna' ? (answerStr || 'Review grounded explanation from sources.') : q?.answer,
         keyPoints: qType === 'qna' ? (Array.isArray(q?.keyPoints) ? q.keyPoints.map(String) : []) : q?.keyPoints,
         difficulty: q?.difficulty === 'easy' || q?.difficulty === 'hard' ? q.difficulty : 'medium',
@@ -2577,11 +2617,11 @@ export async function generateInteractiveSourceFaq(options: {
 
   return {
     id: `faq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    title: `${title.trim() || 'Source FAQ Assessment'} - Source FAQ`,
+    title: `${title.trim() || 'Quiz Assessment'} - Quiz`,
     createdAt: Date.now(),
     sourceCount: sources.length,
     sourceNames: sources.map((s) => s.title).slice(0, 8),
-    modelUsed: restResult.modelUsed,
+    modelUsed: lastModelUsed,
     config,
     questions: normalizedQuestions as FaqQuestionItem[],
   };
