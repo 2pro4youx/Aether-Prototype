@@ -5191,8 +5191,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 </h3>
                 <button
                   onClick={() => setStudioOutput(null)}
-                  className={`text-xs cursor-pointer ${
-                    darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                    darkMode
+                      ? 'bg-white/[0.08] border-white/20 text-slate-100 hover:bg-white/[0.16] hover:text-white'
+                      : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
                   }`}
                 >
                   ✕ Close
@@ -5203,7 +5205,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   darkMode ? 'text-slate-200' : 'text-slate-800'
                 }`}
               >
-                {studioOutput.diagramData && (
+                {studioOutput.diagramData ? (
                   <DiagramBlock
                     blockId={studioOutput.savedItemId || 'studio-mindmap-diagram'}
                     data={studioOutput.diagramData}
@@ -5233,12 +5235,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       }
                     }}
                   />
+                ) : (
+                  <MarkdownRenderer
+                    content={linkifyTaggedSourcesInMarkdown(studioOutput.content, sources)}
+                    darkMode={darkMode}
+                    onSourceTagClick={handleOpenTaggedSource}
+                  />
                 )}
-                <MarkdownRenderer
-                  content={linkifyTaggedSourcesInMarkdown(studioOutput.content, sources)}
-                  darkMode={darkMode}
-                  onSourceTagClick={handleOpenTaggedSource}
-                />
               </div>
               <div
                 className={`pt-3 border-t flex flex-wrap items-center justify-end gap-2 shrink-0 ${

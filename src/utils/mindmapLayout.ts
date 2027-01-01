@@ -118,17 +118,16 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
     });
   }
 
-  // Strictly disjoint horizontal columns (x-intervals never intersect)
-  // Left Leaves [12..144] | 28px ch | Left Topics [172..316] | 38px ch | Center Hub [354..522] | 38px ch | Right Topics [560..704] | 28px ch | Right Leaves [732..864]
-  const CENTER_X = 438;
-  const HUB_W = 168;
-  const TOPIC_W = 144;
-  const LEAF_W = 132;
-  const HUB_TOPIC_GAP = 38;
-  const TOPIC_LEAF_GAP = 28;
-  const LEAF_GAP_Y = 12;
-  const TOPIC_GAP_Y = 20;
-  const TRACK_GAP_Y = 40;
+  // Strictly disjoint horizontal columns (x-intervals never intersect) with wide connector lanes
+  const CENTER_X = 468;
+  const HUB_W = 172;
+  const TOPIC_W = 148;
+  const LEAF_W = 138;
+  const HUB_TOPIC_GAP = 56;
+  const TOPIC_LEAF_GAP = 46;
+  const LEAF_GAP_Y = 14;
+  const TOPIC_GAP_Y = 24;
+  const TRACK_GAP_Y = 44;
 
   const nodes: DiagramNode[] = [];
   const edges: DiagramEdge[] = [];
@@ -209,6 +208,9 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
       to: hubId,
       fromPort: 'bottom',
       toPort: 'top',
+      fromOffset: 0.5,
+      toOffset: 0.5,
+      routeStyle: 'orthogonal',
       arrowEnd: true,
       arrowStart: false,
       dashed: false,
@@ -237,12 +239,20 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
         color,
       });
 
+      const hubTopicFromOffset =
+        topicLayouts.length <= 1
+          ? 0.5
+          : Number((0.18 + (topicIdx / (topicLayouts.length - 1)) * 0.64).toFixed(3));
+
       edges.push({
         id: `mm-edge-ht-${trackIdx}-${topicIdx}`,
         from: hubId,
         to: topicId,
         fromPort: side === 'left' ? 'left' : 'right',
         toPort: side === 'left' ? 'right' : 'left',
+        fromOffset: hubTopicFromOffset,
+        toOffset: 0.5,
+        routeStyle: 'orthogonal',
         arrowEnd: true,
         arrowStart: false,
         dashed: false,
@@ -250,6 +260,7 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
 
       // Position leaf pills vertically centered alongside their parent topic
       let leafCursorY = snap12(topicCursorY + (tl.bandH - tl.leavesStackH) / 2);
+      const leafCount = tl.children.length;
       tl.children.forEach((childLabel, leafIdx) => {
         const lSize = tl.leafSizes[leafIdx];
         const leafId = `mm-leaf-${trackIdx}-${topicIdx}-${leafIdx}`;
@@ -270,12 +281,20 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
           color: 'slate',
         });
 
+        const topicLeafFromOffset =
+          leafCount <= 1
+            ? 0.5
+            : Number((0.16 + (leafIdx / (leafCount - 1)) * 0.68).toFixed(3));
+
         edges.push({
           id: `mm-edge-tl-${trackIdx}-${topicIdx}-${leafIdx}`,
           from: topicId,
           to: leafId,
           fromPort: side === 'left' ? 'left' : 'right',
           toPort: side === 'left' ? 'right' : 'left',
+          fromOffset: topicLeafFromOffset,
+          toOffset: 0.5,
+          routeStyle: 'orthogonal',
           arrowEnd: false,
           arrowStart: false,
           dashed: true,
@@ -322,34 +341,19 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
 
   return {
     title,
-    height: Math.max(480, Math.min(720, maxY + 36)),
+    height: Math.max(480, Math.min(680, maxY + 36)),
+    defaultRouteStyle: 'orthogonal',
     nodes,
     edges,
   };
 }
 
 /**
- * Serializes a Mindmap DiagramData + optional hierarchical outline into a Markdown string
- * embedding a native ```diagram JSON block (parsed directly by OneNoteWorkspace) plus
- * a concise text legend underneath.
+ * Serializes a Mindmap DiagramData into Markdown containing only the native ```diagram block
+ * so Concept Mindmap outputs render purely as a clean visual Diagram Map.
  */
-export function mindmapToMarkdown(diagram: DiagramData, outline?: MindmapOutline): string {
-  const cleanTitle = (diagram.title || outline?.title || 'Concept Mindmap').replace(/\n+/g, ' ').trim();
+export function mindmapToMarkdown(diagram: DiagramData, _outline?: MindmapOutline): string {
+  const cleanTitle = (diagram.title || 'Concept Mindmap').replace(/\n+/g, ' ').trim();
   const diagramBlock = `\`\`\`diagram\n${JSON.stringify(diagram, null, 2)}\n\`\`\``;
-
-  if (!outline || !Array.isArray(outline.tracks) || outline.tracks.length === 0) {
-    return `# ${cleanTitle}\n\n${diagramBlock}`;
-  }
-
-  const outlineLines: string[] = [];
-  outlineLines.push(`### Roadmap Branches (${outline.rootLabel || cleanTitle})`);
-  outline.tracks.forEach((track, i) => {
-    outlineLines.push(`\n**${String(i + 1).padStart(2, '0')}. ${track.title}**`);
-    track.nodes.forEach((node) => {
-      const sub = node.children && node.children.length > 0 ? ` — *${node.children.join(', ')}*` : '';
-      outlineLines.push(`- **${node.label}**${sub}`);
-    });
-  });
-
-  return `# ${cleanTitle}\n\n${diagramBlock}\n\n---\n\n${outlineLines.join('\n')}`;
+  return `# ${cleanTitle}\n\n${diagramBlock}`;
 }

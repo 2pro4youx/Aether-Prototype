@@ -1934,6 +1934,9 @@ function parseDiagramJsonBlock(rawJson: string, nextId: (prefix: string) => stri
 
     const rawFromPort = String(obj.fromPort ?? '').toLowerCase() as DiagramPortSide;
     const rawToPort = String(obj.toPort ?? '').toLowerCase() as DiagramPortSide;
+    const rawRouteStyle = String(obj.routeStyle ?? '').toLowerCase();
+    const rawFromOffset = Number(obj.fromOffset);
+    const rawToOffset = Number(obj.toOffset);
 
     normalizedEdges.push({
       id: nextId('de'),
@@ -1941,6 +1944,15 @@ function parseDiagramJsonBlock(rawJson: string, nextId: (prefix: string) => stri
       to: toId,
       fromPort: VALID_DIAGRAM_PORTS.has(rawFromPort) ? rawFromPort : undefined,
       toPort: VALID_DIAGRAM_PORTS.has(rawToPort) ? rawToPort : undefined,
+      ...(Number.isFinite(rawFromOffset)
+        ? { fromOffset: Math.max(0.1, Math.min(0.9, rawFromOffset)) }
+        : {}),
+      ...(Number.isFinite(rawToOffset)
+        ? { toOffset: Math.max(0.1, Math.min(0.9, rawToOffset)) }
+        : {}),
+      ...(rawRouteStyle === 'orthogonal' || rawRouteStyle === 'bezier'
+        ? { routeStyle: rawRouteStyle }
+        : {}),
       label: typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : undefined,
       dashed: Boolean(obj.dashed),
       arrowEnd: obj.arrowEnd === false ? false : true,
@@ -2078,9 +2090,14 @@ function parseDiagramJsonBlock(rawJson: string, nextId: (prefix: string) => stri
   const requestedHeight =
     typeof parsed.height === 'number' && Number.isFinite(parsed.height) ? parsed.height : maxBottom + 64;
 
+  const defaultRouteStyleRaw = String(parsed.defaultRouteStyle ?? '').toLowerCase();
+
   return {
     title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : 'Interactive Diagram',
     height: Math.max(300, Math.min(680, Math.round(requestedHeight))),
+    ...(defaultRouteStyleRaw === 'orthogonal' || defaultRouteStyleRaw === 'bezier'
+      ? { defaultRouteStyle: defaultRouteStyleRaw }
+      : {}),
     nodes: finalNodes,
     edges: finalEdges,
   };

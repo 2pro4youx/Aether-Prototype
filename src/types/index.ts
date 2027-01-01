@@ -314,6 +314,7 @@ export type BlockType = 'h1' | 'h2' | 'h3' | 'h4' | 'paragraph' | 'todo' | 'bull
 
 export type DiagramShapeType = 'rect' | 'rounded' | 'diamond' | 'ellipse' | 'pill';
 export type DiagramPortSide = 'top' | 'right' | 'bottom' | 'left';
+export type DiagramEdgeRouteStyle = 'bezier' | 'orthogonal';
 
 export interface DiagramNode {
   id: string;
@@ -332,6 +333,9 @@ export interface DiagramEdge {
   to: string;
   fromPort?: DiagramPortSide;
   toPort?: DiagramPortSide;
+  fromOffset?: number;
+  toOffset?: number;
+  routeStyle?: DiagramEdgeRouteStyle;
   label?: string;
   dashed?: boolean;
   arrowEnd?: boolean;
@@ -343,6 +347,7 @@ export interface DiagramData {
   nodes: DiagramNode[];
   edges: DiagramEdge[];
   height?: number;
+  defaultRouteStyle?: DiagramEdgeRouteStyle;
 }
 
 export type DrawingPenType = 'fountain' | 'ballpoint' | 'pencil' | 'highlighter';
