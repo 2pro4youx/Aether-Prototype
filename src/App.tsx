@@ -8277,18 +8277,17 @@ export default function App() {
           : `Assorted Workspace ${count}`);
       const starterIdeProject: Workspace['ideProject'] = isIdeOnly
         ? {
-            folders: [
-              { id: `ide-fld-${nowTs}`, name: 'src', parentId: null, order: 0 },
-            ],
+            folders: [],
             files: [
               {
                 id: `ide-file-${nowTs}`,
-                name: 'main.py',
-                folderId: `ide-fld-${nowTs}`,
+                name: 'untitled (1).py',
+                folderId: null,
                 language: 'python',
                 order: 0,
                 updatedAt: 'Just now',
-                content: `# ${resolvedName}\n\ndef greet(name: str) -> str:\n    return f"Hello from ${resolvedName}, {name}!"\n\nif __name__ == "__main__":\n    print(greet("Aether"))\n`,
+                content: '',
+                needsInitialRename: true,
               },
             ],
             openTabIds: [`ide-file-${nowTs}`],
@@ -12358,18 +12357,17 @@ export default function App() {
                 ...(mode === 'ide-only'
                   ? {
                       ideProject: {
-                        folders: [
-                          { id: `ide-fld-${nowTs}`, name: 'src', parentId: null, order: 0 },
-                        ],
+                        folders: [],
                         files: [
                           {
                             id: `ide-file-${nowTs}`,
-                            name: 'main.py',
-                            folderId: `ide-fld-${nowTs}`,
+                            name: 'untitled (1).py',
+                            folderId: null,
                             language: 'python',
                             order: 0,
                             updatedAt: 'Just now',
-                            content: `# ${wsName}\n\ndef main():\n    print("Hello from ${wsName}!")\n\nif __name__ == "__main__":\n    main()\n`,
+                            content: '',
+                            needsInitialRename: true,
                           },
                         ],
                         openTabIds: [`ide-file-${nowTs}`],

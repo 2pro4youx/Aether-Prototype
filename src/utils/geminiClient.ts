@@ -3017,6 +3017,7 @@ export async function generateMindmapDiagram(options: {
   sources: Array<{ title: string; content: string }>;
   title?: string;
   model?: string;
+  mode?: 'roadmap' | 'revision';
   signal?: AbortSignal;
 }): Promise<{
   title: string;
@@ -3025,7 +3026,7 @@ export async function generateMindmapDiagram(options: {
   outline: MindmapOutline;
   modelUsed?: string;
 }> {
-  const { sources, title = 'Concept Roadmap', model, signal } = options;
+  const { sources, title = 'Concept Roadmap', model, mode = 'roadmap', signal } = options;
   if (signal?.aborted) {
     throw new DOMException('Generation stopped by user', 'AbortError');
   }
@@ -3044,6 +3045,7 @@ export async function generateMindmapDiagram(options: {
       sources,
       title,
       model,
+      mode,
     },
     apiKey,
     155_000,
@@ -3055,8 +3057,8 @@ export async function generateMindmapDiagram(options: {
   }
 
   if (backendRes.status === 'ok' && backendRes.data?.outline?.tracks?.length) {
-    const outline = backendRes.data.outline;
-    const diagramData = layoutMindmapToDiagram(outline);
+    const outline: MindmapOutline = { ...backendRes.data.outline, mode };
+    const diagramData = layoutMindmapToDiagram(outline, mode);
     const content = mindmapToMarkdown(diagramData, outline);
     return {
       title: `${diagramData.title} - MINDMAP`,
@@ -3086,9 +3088,13 @@ export async function generateMindmapDiagram(options: {
     .slice(0, 140_000);
 
   const prompt =
-    `Build a clean roadmap.sh-style hierarchical Mindmap JSON organizing ALL key topics & subtopics across these sources for "${title}".\n` +
-    `Return ONLY valid JSON: {"title":"...","rootLabel":"...","tracks":[{"title":"...","nodes":[{"label":"...","children":["..."]}]}]}.\n` +
-    `Keep track titles (4-7 tracks) and node labels crisp (2-6 words each).\n\nSOURCES:\n${combinedSources}`;
+    mode === 'revision'
+      ? `Build an abstracted Concept Revision Mindmap JSON covering EVERY SINGLE topic and concept across these sources in balanced detail for "${title}".\n` +
+        `Return ONLY valid JSON: {"title":"...","rootLabel":"...","tracks":[{"title":"...","nodes":[{"label":"...","children":["..."]}]}]}.\n` +
+        `Include 5-9 balanced tracks spanning all sources, crisp node labels (2-6 words), and 2-4 children per node written as brief phrases or short one-sentence revision takeaways (4-12 words each). No long paragraphs.\n\nSOURCES:\n${combinedSources}`
+      : `Build a clean roadmap.sh-style sequential Topic Roadmap JSON organizing EVERY key topic & subtopic in balanced detail across these sources for "${title}".\n` +
+        `Return ONLY valid JSON: {"title":"...","rootLabel":"...","tracks":[{"title":"...","nodes":[{"label":"...","children":["..."]}]}]}.\n` +
+        `Keep 5-9 track titles, crisp node labels (2-6 words), and 2-4 brief subtopic phrases/short sentences per node.\n\nSOURCES:\n${combinedSources}`;
 
   const restRes = await callDirectGoogleRest({
     apiKey,
@@ -3102,15 +3108,20 @@ export async function generateMindmapDiagram(options: {
     signal,
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     systemInstruction:
-      'You are an information architect generating roadmap.sh knowledge maps. Output strictly valid JSON matching {"title","rootLabel","tracks"}.',
+      mode === 'revision'
+        ? 'You are a curriculum distiller generating abstracted Concept Revision Mindmaps covering every topic in balanced detail using brief phrases and short sentences. Output strictly valid JSON matching {"title","rootLabel","tracks"}.'
+        : 'You are an information architect generating roadmap.sh Topic Roadmaps covering every topic cleanly. Output strictly valid JSON matching {"title","rootLabel","tracks"}.',
   });
 
-  const outline = parseMindmapOutlineRaw(restRes.text, `${title} — Concept Roadmap`);
-  if (!outline) {
+  const fallbackLabel =
+    mode === 'revision' ? `${title} — Concept Revision Mindmap` : `${title} — Topic Roadmap`;
+  const parsedOutline = parseMindmapOutlineRaw(restRes.text, fallbackLabel);
+  if (!parsedOutline) {
     throw new Error('Mindmap structure could not be parsed cleanly. Please try again.');
   }
 
-  const diagramData = layoutMindmapToDiagram(outline);
+  const outline: MindmapOutline = { ...parsedOutline, mode };
+  const diagramData = layoutMindmapToDiagram(outline, mode);
   const content = mindmapToMarkdown(diagramData, outline);
   return {
     title: `${diagramData.title} - MINDMAP`,

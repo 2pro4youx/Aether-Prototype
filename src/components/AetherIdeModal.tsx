@@ -73,6 +73,11 @@ const EXT_TO_LANG: Record<string, string> = {
   htm: 'html',
   css: 'css',
   scss: 'css',
+  cu: 'cuda',
+  cuh: 'cuda',
+  md: 'markdown',
+  markdown: 'markdown',
+  txt: 'plaintext',
 };
 
 const LANG_TO_EXT: Record<string, string> = {
@@ -81,6 +86,7 @@ const LANG_TO_EXT: Record<string, string> = {
   typescript: 'ts',
   cpp: 'cpp',
   c: 'c',
+  cuda: 'cu',
   rust: 'rs',
   go: 'go',
   bash: 'sh',
@@ -88,6 +94,8 @@ const LANG_TO_EXT: Record<string, string> = {
   json: 'json',
   html: 'html',
   css: 'css',
+  markdown: 'md',
+  plaintext: 'txt',
 };
 
 function inferLangFromFilename(name: string, fallback = 'python'): string {
@@ -103,23 +111,21 @@ function getExtForLang(lang: string): string {
   return LANG_TO_EXT[String(lang || 'python').trim().toLowerCase()] || 'txt';
 }
 
-function buildDefaultProject(label = 'Aether IDE'): IdeProjectData {
+function buildDefaultProject(_label = 'Aether IDE'): IdeProjectData {
   const now = Date.now();
-  const folderId = `ide-fld-${now}`;
   const fileId = `ide-file-${now}`;
   return {
-    folders: [
-      { id: folderId, name: 'src', parentId: null, order: 0 },
-    ],
+    folders: [],
     files: [
       {
         id: fileId,
-        name: 'main.py',
-        folderId,
+        name: 'untitled (1).py',
+        folderId: null,
         language: 'python',
         order: 0,
         updatedAt: 'Just now',
-        content: `# ${label}\n\ndef greet(name: str) -> str:\n    return f"Hello from ${label}, {name}!"\n\nif __name__ == "__main__":\n    print(greet("Developer"))\n`,
+        content: '',
+        needsInitialRename: true,
       },
     ],
     openTabIds: [fileId],
@@ -229,12 +235,18 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
     kind: 'file' | 'folder';
     id: string;
     value: string;
+    isNew?: boolean;
+    fallbackName?: string;
   } | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   const [dragItem, setDragItem] = useState<DragPayload | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const [externalFileDropOver, setExternalFileDropOver] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameStartedAtRef = useRef<number>(0);
+  const lastUsedLanguageRef = useRef<string>('python');
+  const autoTriggeredInitialIdsRef = useRef<Set<string>>(new Set());
 
   // Maintain active & open tab state inside UI if not explicitly provided
   const openTabIds = useMemo(() => {
@@ -255,6 +267,70 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
     () => (activeFileId ? project.files.find((f) => f.id === activeFileId) || null : null),
     [project.files, activeFileId]
   );
+
+  // Track last language used across file opens and editor selections
+  useEffect(() => {
+    if (activeFile?.language) {
+      lastUsedLanguageRef.current = activeFile.language;
+    }
+  }, [activeFile?.id, activeFile?.language]);
+
+  const startRename = useCallback(
+    (next: {
+      kind: 'file' | 'folder';
+      id: string;
+      value: string;
+      isNew?: boolean;
+      fallbackName?: string;
+    }) => {
+      renameStartedAtRef.current = Date.now();
+      setRenamingItem(next);
+    },
+    []
+  );
+
+  // Ensure inline rename input reliably grabs focus immediately on creation/launch
+  useEffect(() => {
+    if (!renamingItem) return;
+    const focusInput = () => {
+      const el = renameInputRef.current;
+      if (!el) return;
+      if (document.activeElement !== el) {
+        el.focus();
+      }
+      if (!renamingItem.isNew && renamingItem.value) {
+        el.select();
+      }
+    };
+    focusInput();
+    const raf = requestAnimationFrame(focusInput);
+    const timer = window.setTimeout(focusInput, 45);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [renamingItem?.kind, renamingItem?.id, renamingItem?.isNew, sidebarOpen]);
+
+  // Prompt immediate rename when launching a fresh Open IDE workspace with a single starter file
+  useEffect(() => {
+    if (!isOpen && !standalone) return;
+    const pendingFile = project.files.find(
+      (f) => f.needsInitialRename && !autoTriggeredInitialIdsRef.current.has(f.id)
+    );
+    if (!pendingFile) return;
+    autoTriggeredInitialIdsRef.current.add(pendingFile.id);
+    if (pendingFile.folderId) {
+      setCollapsedFolders((prev) => ({ ...prev, [pendingFile.folderId as string]: false }));
+    }
+    setSidebarOpen(true);
+    startRename({
+      kind: 'file',
+      id: pendingFile.id,
+      value: '',
+      isNew: true,
+      fallbackName: pendingFile.name,
+    });
+  }, [isOpen, standalone, workspaceId, project.files, startRename]);
 
   // Close context menu on global pointer down or Escape
   useEffect(() => {
@@ -338,25 +414,48 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
     []
   );
 
+  const makeUntitledFileName = useCallback(
+    (ext: string, existingNames: string[]): string => {
+      const lowerSet = new Set(existingNames.map((n) => n.toLowerCase()));
+      const cleanExt = ext.replace(/^\.+/, '') || 'py';
+      let index = 1;
+      while (lowerSet.has(`untitled (${index}).${cleanExt}`.toLowerCase())) {
+        index += 1;
+      }
+      return `untitled (${index}).${cleanExt}`;
+    },
+    []
+  );
+
+  const makeUntitledFolderName = useCallback((existingNames: string[]): string => {
+    const lowerSet = new Set(existingNames.map((n) => n.toLowerCase()));
+    let index = 1;
+    while (lowerSet.has(`untitled folder (${index})`.toLowerCase())) {
+      index += 1;
+    }
+    return `untitled folder (${index})`;
+  }, []);
+
   const handleCreateFile = useCallback(
     (targetFolderId: string | null = selectedFolderId) => {
       const now = Date.now();
       const newId = `ide-file-${now}-${Math.random().toString(36).slice(2, 5)}`;
-      const siblingNames = projectRef.current.files
-        .filter((f) => (f.folderId || null) === (targetFolderId || null))
-        .map((f) => f.name);
-      const uniqueName = makeUniqueName('untitled.py', siblingNames);
-      const siblingOrders = projectRef.current.files
-        .filter((f) => (f.folderId || null) === (targetFolderId || null))
-        .map((f) => f.order);
+      const siblingFiles = projectRef.current.files.filter(
+        (f) => (f.folderId || null) === (targetFolderId || null)
+      );
+      const siblingNames = siblingFiles.map((f) => f.name);
+      const lastLang = lastUsedLanguageRef.current || activeFile?.language || 'python';
+      const lastExt = getExtForLang(lastLang);
+      const fallbackName = makeUntitledFileName(lastExt, siblingNames);
+      const siblingOrders = siblingFiles.map((f) => f.order);
       const nextOrder = siblingOrders.length > 0 ? Math.max(...siblingOrders) + 1 : 0;
 
       const newFile: IdeFile = {
         id: newId,
-        name: uniqueName,
+        name: fallbackName,
         folderId: targetFolderId || null,
-        language: inferLangFromFilename(uniqueName),
-        content: `# ${uniqueName}\n\ndef main():\n    pass\n\nif __name__ == "__main__":\n    main()\n`,
+        language: lastLang,
+        content: '',
         order: nextOrder,
         updatedAt: 'Just now',
       };
@@ -372,27 +471,32 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
         openTabIds: [...(prev.openTabIds || []), newId],
         activeFileId: newId,
       }));
-      setRenamingItem({ kind: 'file', id: newId, value: uniqueName });
+      startRename({
+        kind: 'file',
+        id: newId,
+        value: '',
+        isNew: true,
+        fallbackName,
+      });
     },
-    [selectedFolderId, makeUniqueName, commitProject]
+    [selectedFolderId, activeFile?.language, makeUntitledFileName, commitProject, startRename]
   );
 
   const handleCreateFolder = useCallback(
     (parentFolderId: string | null = selectedFolderId) => {
       const now = Date.now();
       const newId = `ide-fld-${now}-${Math.random().toString(36).slice(2, 5)}`;
-      const siblingNames = projectRef.current.folders
-        .filter((f) => (f.parentId || null) === (parentFolderId || null))
-        .map((f) => f.name);
-      const uniqueName = makeUniqueName('new_folder', siblingNames);
-      const siblingOrders = projectRef.current.folders
-        .filter((f) => (f.parentId || null) === (parentFolderId || null))
-        .map((f) => f.order);
+      const siblingFolders = projectRef.current.folders.filter(
+        (f) => (f.parentId || null) === (parentFolderId || null)
+      );
+      const siblingNames = siblingFolders.map((f) => f.name);
+      const fallbackName = makeUntitledFolderName(siblingNames);
+      const siblingOrders = siblingFolders.map((f) => f.order);
       const nextOrder = siblingOrders.length > 0 ? Math.max(...siblingOrders) + 1 : 0;
 
       const newFolder: IdeFolder = {
         id: newId,
-        name: uniqueName,
+        name: fallbackName,
         parentId: parentFolderId || null,
         order: nextOrder,
       };
@@ -407,9 +511,78 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
         ...prev,
         folders: [...prev.folders, newFolder],
       }));
-      setRenamingItem({ kind: 'folder', id: newId, value: uniqueName });
+      startRename({
+        kind: 'folder',
+        id: newId,
+        value: '',
+        isNew: true,
+        fallbackName,
+      });
     },
-    [selectedFolderId, makeUniqueName, commitProject]
+    [selectedFolderId, makeUntitledFolderName, commitProject, startRename]
+  );
+
+  const applyFallbackOrClearRename = useCallback(
+    (current: NonNullable<typeof renamingItem>, trimmedValue: string) => {
+      commitProject((prev) => {
+        if (current.kind === 'file') {
+          const target = prev.files.find((f) => f.id === current.id);
+          if (!target) return prev;
+          const siblingNames = prev.files
+            .filter(
+              (f) => f.id !== current.id && (f.folderId || null) === (target.folderId || null)
+            )
+            .map((f) => f.name);
+
+          let finalName = target.name;
+          let nextLang = target.language;
+          if (trimmedValue) {
+            finalName = makeUniqueName(trimmedValue, siblingNames);
+            nextLang = inferLangFromFilename(finalName, target.language);
+            lastUsedLanguageRef.current = nextLang;
+          } else if (current.isNew) {
+            const lang = lastUsedLanguageRef.current || target.language || 'python';
+            const ext = getExtForLang(lang);
+            finalName = makeUntitledFileName(ext, siblingNames);
+            nextLang = inferLangFromFilename(finalName, lang);
+          }
+
+          return {
+            ...prev,
+            files: prev.files.map((f) => {
+              if (f.id !== current.id) return f;
+              const { needsInitialRename: _discard, ...rest } = f;
+              return {
+                ...rest,
+                name: finalName,
+                language: nextLang,
+                updatedAt: 'Just now',
+              };
+            }),
+          };
+        }
+
+        const targetFolder = prev.folders.find((f) => f.id === current.id);
+        if (!targetFolder) return prev;
+        const siblingNames = prev.folders
+          .filter(
+            (f) => f.id !== current.id && (f.parentId || null) === (targetFolder.parentId || null)
+          )
+          .map((f) => f.name);
+        const finalName = trimmedValue
+          ? makeUniqueName(trimmedValue, siblingNames)
+          : current.isNew
+          ? makeUntitledFolderName(siblingNames)
+          : targetFolder.name;
+        return {
+          ...prev,
+          folders: prev.folders.map((f) =>
+            f.id === current.id ? { ...f, name: finalName } : f
+          ),
+        };
+      });
+    },
+    [commitProject, makeUniqueName, makeUntitledFileName, makeUntitledFolderName]
   );
 
   const handleCommitRename = useCallback(() => {
@@ -417,44 +590,18 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
     const trimmed = renamingItem.value.trim();
     const current = renamingItem;
     setRenamingItem(null);
-    if (!trimmed) return;
+    if (!trimmed && !current.isNew) return;
+    applyFallbackOrClearRename(current, trimmed);
+  }, [renamingItem, applyFallbackOrClearRename]);
 
-    commitProject((prev) => {
-      if (current.kind === 'file') {
-        const target = prev.files.find((f) => f.id === current.id);
-        if (!target) return prev;
-        const siblingNames = prev.files
-          .filter(
-            (f) => f.id !== current.id && (f.folderId || null) === (target.folderId || null)
-          )
-          .map((f) => f.name);
-        const finalName = makeUniqueName(trimmed, siblingNames);
-        const nextLang = inferLangFromFilename(finalName, target.language);
-        return {
-          ...prev,
-          files: prev.files.map((f) =>
-            f.id === current.id
-              ? { ...f, name: finalName, language: nextLang, updatedAt: 'Just now' }
-              : f
-          ),
-        };
-      }
-      const targetFolder = prev.folders.find((f) => f.id === current.id);
-      if (!targetFolder) return prev;
-      const siblingNames = prev.folders
-        .filter(
-          (f) => f.id !== current.id && (f.parentId || null) === (targetFolder.parentId || null)
-        )
-        .map((f) => f.name);
-      const finalName = makeUniqueName(trimmed, siblingNames);
-      return {
-        ...prev,
-        folders: prev.folders.map((f) =>
-          f.id === current.id ? { ...f, name: finalName } : f
-        ),
-      };
-    });
-  }, [renamingItem, makeUniqueName, commitProject]);
+  const handleSkipRename = useCallback(() => {
+    if (!renamingItem) return;
+    const current = renamingItem;
+    setRenamingItem(null);
+    if (current.isNew) {
+      applyFallbackOrClearRename(current, '');
+    }
+  }, [renamingItem, applyFallbackOrClearRename]);
 
   const handleDownloadFile = useCallback((file: IdeFile) => {
     if (typeof document === 'undefined') return;
@@ -776,6 +923,7 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
 
   const handleEditorLanguageChange = useCallback(
     (nextLang: string) => {
+      lastUsedLanguageRef.current = nextLang;
       if (!activeFile) return;
       commitProject((prev) => ({
         ...prev,
@@ -949,17 +1097,35 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
                 )}
                 {isRenaming ? (
                   <input
+                    key={`rename-folder-${folder.id}`}
+                    ref={(el) => {
+                      if (isRenaming) renameInputRef.current = el;
+                    }}
                     type="text"
                     autoFocus
                     value={renamingItem.value}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => e.stopPropagation()}
                     onChange={(e) =>
                       setRenamingItem((prev) => (prev ? { ...prev, value: e.target.value } : prev))
                     }
-                    onBlur={handleCommitRename}
+                    onBlur={() => {
+                      if (Date.now() - renameStartedAtRef.current < 90) {
+                        requestAnimationFrame(() => renameInputRef.current?.focus());
+                        return;
+                      }
+                      handleCommitRename();
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleCommitRename();
-                      if (e.key === 'Escape') setRenamingItem(null);
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleCommitRename();
+                      }
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        handleSkipRename();
+                      }
                     }}
                     className={`flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs border focus:outline-none ${
                       darkMode
@@ -1051,7 +1217,7 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
                   handleSelectFile(file.id);
                 }}
                 onDoubleClick={() => {
-                  setRenamingItem({ kind: 'file', id: file.id, value: file.name });
+                  startRename({ kind: 'file', id: file.id, value: file.name, isNew: false });
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -1091,17 +1257,35 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
                 />
                 {isRenaming ? (
                   <input
+                    key={`rename-file-${file.id}`}
+                    ref={(el) => {
+                      if (isRenaming) renameInputRef.current = el;
+                    }}
                     type="text"
                     autoFocus
                     value={renamingItem.value}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => e.stopPropagation()}
                     onChange={(e) =>
                       setRenamingItem((prev) => (prev ? { ...prev, value: e.target.value } : prev))
                     }
-                    onBlur={handleCommitRename}
+                    onBlur={() => {
+                      if (Date.now() - renameStartedAtRef.current < 90) {
+                        requestAnimationFrame(() => renameInputRef.current?.focus());
+                        return;
+                      }
+                      handleCommitRename();
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleCommitRename();
-                      if (e.key === 'Escape') setRenamingItem(null);
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleCommitRename();
+                      }
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        handleSkipRename();
+                      }
                     }}
                     className={`flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs border focus:outline-none ${
                       darkMode
@@ -1196,10 +1380,11 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setRenamingItem({
+                          startRename({
                             kind: 'file',
                             id: targetFile.id,
                             value: targetFile.name,
+                            isNew: false,
                           });
                           setContextMenu(null);
                         }}
@@ -1303,10 +1488,11 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setRenamingItem({
+                          startRename({
                             kind: 'folder',
                             id: targetFolder.id,
                             value: targetFolder.name,
+                            isNew: false,
                           });
                           setContextMenu(null);
                         }}
@@ -1809,7 +1995,7 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
                   themeColor={activePalette.primary}
                   minHeight={440}
                   isCompanion={true}
-                  placeholder={`Write ${activeTheme.name} code here...`}
+                  placeholder=""
                 />
               </div>
             ) : (

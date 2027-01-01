@@ -946,6 +946,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [activeSynthesisKind, setActiveSynthesisKind] = useState<StudioGeneratorKind | null>(null);
   const [synthesisProgressLabel, setSynthesisProgressLabel] = useState<string>('');
   const [weightagePickerTarget, setWeightagePickerTarget] = useState<'module_notes' | 'briefing_doc' | null>(null);
+  const [mindmapModePickerOpen, setMindmapModePickerOpen] = useState(false);
+  const [selectedMindmapMode, setSelectedMindmapMode] = useState<'roadmap' | 'revision'>(() => {
+    try {
+      const saved = localStorage.getItem('aether_mindmap_mode_v1');
+      if (saved === 'roadmap' || saved === 'revision') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'roadmap';
+  });
   const [selectedWeightage, setSelectedWeightage] = useState<SynthesisWeightage>(() => {
     try {
       const saved = localStorage.getItem('aether_studio_weightage_v1');
@@ -1627,6 +1637,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         e.preventDefault();
         e.stopPropagation();
         setFaqModalState((prev) => ({ ...prev, isOpen: false }));
+      } else if (mindmapModePickerOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setMindmapModePickerOpen(false);
       } else if (weightagePickerTarget) {
         e.preventDefault();
         e.stopPropagation();
@@ -1643,7 +1657,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [viewingAttachment, previewSource, faqModalState.isOpen, weightagePickerTarget, studioOutput, showAddSourceModal]);
+  }, [viewingAttachment, previewSource, faqModalState.isOpen, mindmapModePickerOpen, weightagePickerTarget, studioOutput, showAddSourceModal]);
 
   // Attached files state (images, pdfs, txt, md, csv, code)
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -2524,7 +2538,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       return buildTextPdfAttachment(cleanedTitle, item.content, 0, {
         subtitle: subtitleByType[kind],
         metadataLines: [
-          { label: 'Edition', value: 'Aether Reference Manual (v2.77)' },
+          { label: 'Edition', value: 'Aether Reference Manual (v2.79)' },
           { label: 'Format', value: subtitleByType[kind] },
           { label: 'Scope', value: `${wordCount.toLocaleString()} Words · ${weightageTag}` },
           {
@@ -2556,7 +2570,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
   const handleStudioAction = async (
     type: StudioGeneratorKind,
-    weightageOverride?: SynthesisWeightage
+    weightageOverride?: SynthesisWeightage,
+    mindmapModeOverride?: 'roadmap' | 'revision'
   ) => {
     if (type === 'audio_overview') {
       return;
@@ -2590,6 +2605,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       return;
     }
 
+    if (type === 'mindmap' && !mindmapModeOverride) {
+      setMindmapModePickerOpen(true);
+      return;
+    }
+
     if ((type === 'module_notes' || type === 'briefing_doc') && !weightageOverride) {
       setWeightagePickerTarget(type);
       return;
@@ -2619,11 +2639,17 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       const sourceNames = effectiveGroundingSources.map((s) => s.title);
 
       if (type === 'mindmap') {
-        setSynthesisProgressLabel('Mapping clean Roadmap Mindmap...');
+        const effectiveMindmapMode = mindmapModeOverride || selectedMindmapMode || 'roadmap';
+        setSynthesisProgressLabel(
+          effectiveMindmapMode === 'revision'
+            ? 'Mapping Concept Revision Mindmap...'
+            : 'Mapping Topic Roadmap...'
+        );
         const mapData = await generateMindmapDiagram({
           sources: packedStudioSources,
           title: workspaceName?.trim() || effectiveGroundingSources[0]?.title || 'Concept Roadmap',
           model: selectedModel,
+          mode: effectiveMindmapMode,
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
@@ -4672,7 +4698,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       Mindmap
                     </p>
                     <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                      Roadmap hierarchy
+                      Roadmap or revision
                     </p>
                   </div>
                 </button>
@@ -5175,9 +5201,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className={`liquid-glass rounded-2xl p-6 border w-full ${
-                studioOutput.diagramData ? 'max-w-5xl' : 'max-w-2xl'
-              } shadow-2xl space-y-4 max-h-[88vh] flex flex-col transform transition-all duration-300 animate-in zoom-in-95 ${
+              className={`liquid-glass rounded-2xl p-5 sm:p-6 border w-full ${
+                studioOutput.diagramData ? 'max-w-6xl h-[88dvh]' : 'max-w-2xl max-h-[88vh]'
+              } shadow-2xl space-y-3 overflow-hidden flex flex-col transform transition-all duration-300 animate-in zoom-in-95 ${
                 darkMode ? 'bg-slate-900/95 border-white/20 text-slate-100' : 'bg-white/95 border-slate-200 text-slate-900'
               }`}
             >
@@ -5186,12 +5212,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   darkMode ? 'border-white/10' : 'border-slate-200'
                 }`}
               >
-                <h3 className="text-base font-bold" style={{ color: activePalette.primary }}>
+                <h3 className="text-base font-bold truncate pr-2" style={{ color: activePalette.primary }}>
                   {studioOutput.title}
                 </h3>
                 <button
                   onClick={() => setStudioOutput(null)}
-                  className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 ${
                     darkMode
                       ? 'bg-white/[0.08] border-white/20 text-slate-100 hover:bg-white/[0.16] hover:text-white'
                       : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
@@ -5201,7 +5227,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 </button>
               </div>
               <div
-                className={`flex-1 overflow-y-auto text-xs sm:text-sm leading-relaxed font-sans pr-2 no-scrollbar space-y-4 ${
+                className={`flex-1 min-h-0 ${
+                  studioOutput.diagramData
+                    ? 'flex flex-col overflow-hidden'
+                    : 'overflow-y-auto pr-2 no-scrollbar space-y-4'
+                } text-xs sm:text-sm leading-relaxed font-sans ${
                   darkMode ? 'text-slate-200' : 'text-slate-800'
                 }`}
               >
@@ -5211,6 +5241,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     data={studioOutput.diagramData}
                     darkMode={darkMode}
                     accentColor={activePalette.primary}
+                    fillContainer={true}
                     onChange={(nextDiagram) => {
                       const nextMarkdown = mindmapToMarkdown(nextDiagram);
                       setStudioOutput((prev) =>
@@ -6673,6 +6704,213 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       {weightagePickerTarget === 'module_notes'
                         ? 'Essential Notes'
                         : 'Briefing Doc'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Mindmap Mode Chooser Modal (Topic Roadmap vs Concept Revision Mindmap) */}
+      {mindmapModePickerOpen &&
+        createPortal(
+          <div
+            onClick={() => setMindmapModePickerOpen(false)}
+            className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md transition-all duration-200 animate-in fade-in"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`liquid-glass rounded-2xl p-5 sm:p-6 border w-full max-w-lg shadow-2xl space-y-4 ${
+                darkMode
+                  ? 'bg-slate-900/95 border-white/20 text-slate-100'
+                  : 'bg-white/95 border-slate-200 text-slate-900'
+              }`}
+            >
+              <div
+                className={`flex items-start justify-between gap-3 pb-3 border-b ${
+                  darkMode ? 'border-white/10' : 'border-slate-200'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-indigo-500/15 text-indigo-400">
+                    <Network className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold leading-snug">
+                      Mindmap · Choose Map Style
+                    </h3>
+                    <p
+                      className={`text-xs mt-0.5 ${
+                        darkMode ? 'text-slate-400' : 'text-slate-600'
+                      }`}
+                    >
+                      Every topic across {effectiveGroundingSources.length} active{' '}
+                      {effectiveGroundingSources.length === 1 ? 'source' : 'sources'} abstracted in crisp, balanced detail
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMindmapModePickerOpen(false)}
+                  className={`p-1.5 rounded-lg border transition cursor-pointer shrink-0 ${
+                    darkMode
+                      ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
+                      : 'border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                  aria-label="Close mindmap mode selector"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5" role="radiogroup" aria-label="Mindmap generation mode">
+                {(
+                  [
+                    {
+                      id: 'roadmap' as const,
+                      title: 'Roadmap of Topics',
+                      meta: 'Sequential Tracks · Foundations → Mastery',
+                      description:
+                        'Builds a structured roadmap.sh curriculum spine covering every module and subtopic in logical order with brief learning phrases.',
+                    },
+                    {
+                      id: 'revision' as const,
+                      title: 'Mind Map to Revise Concepts',
+                      meta: 'Balanced Abstraction · Short Recall Phrases',
+                      description:
+                        'Abstracts every single topic proportionally into crisp concepts and short one-sentence revision takeaways for rapid review.',
+                    },
+                  ] as const
+                ).map((option) => {
+                  const active = selectedMindmapMode === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => {
+                        setSelectedMindmapMode(option.id);
+                        try {
+                          localStorage.setItem('aether_mindmap_mode_v1', option.id);
+                        } catch {
+                          // ignore storage errors
+                        }
+                      }}
+                      className={`w-full text-left p-3.5 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
+                        active
+                          ? darkMode
+                            ? 'bg-white/[0.08] border-white/30'
+                            : 'bg-slate-50 border-slate-400'
+                          : darkMode
+                          ? 'bg-white/[0.02] border-white/10 hover:bg-white/[0.05] hover:border-white/20'
+                          : 'bg-white border-slate-200 hover:bg-slate-50/70 hover:border-slate-300'
+                      }`}
+                      style={
+                        active
+                          ? {
+                              borderColor: `${activePalette.primary}90`,
+                              boxShadow: `0 0 0 1px ${activePalette.primary}35`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <div
+                        className={`w-4 h-4 rounded-full border mt-0.5 flex items-center justify-center shrink-0 transition-colors ${
+                          active
+                            ? 'border-transparent'
+                            : darkMode
+                            ? 'border-white/30'
+                            : 'border-slate-300'
+                        }`}
+                        style={
+                          active
+                            ? { backgroundColor: activePalette.primary }
+                            : undefined
+                        }
+                      >
+                        {active && <Check className="w-2.5 h-2.5 text-slate-950" />}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <span
+                            className={`text-sm font-bold ${
+                              darkMode ? 'text-white' : 'text-slate-900'
+                            }`}
+                          >
+                            {option.title}
+                          </span>
+                          <span
+                            className={`text-[11px] font-mono tabular-nums ${
+                              active
+                                ? darkMode
+                                  ? 'text-slate-200'
+                                  : 'text-slate-800'
+                                : darkMode
+                                ? 'text-slate-400'
+                                : 'text-slate-500'
+                            }`}
+                            style={active ? { color: activePalette.primary } : undefined}
+                          >
+                            {option.meta}
+                          </span>
+                        </div>
+                        <p
+                          className={`text-xs leading-relaxed ${
+                            darkMode ? 'text-slate-300' : 'text-slate-600'
+                          }`}
+                        >
+                          {option.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                className={`pt-3 border-t flex items-center justify-between gap-3 ${
+                  darkMode ? 'border-white/10' : 'border-slate-200'
+                }`}
+              >
+                <span
+                  className={`text-[11px] ${
+                    darkMode ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                >
+                  Interactive visual diagram · card &amp; box nodes
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setMindmapModePickerOpen(false)}
+                    className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                      darkMode
+                        ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const choice = selectedMindmapMode;
+                      setMindmapModePickerOpen(false);
+                      void handleStudioAction('mindmap', undefined, choice);
+                    }}
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 hover:opacity-90 transition cursor-pointer inline-flex items-center gap-1.5 shadow-md whitespace-nowrap shrink-0"
+                  >
+                    <Network className="w-3.5 h-3.5" />
+                    <span>
+                      {selectedMindmapMode === 'revision'
+                        ? 'Generate Revision Map'
+                        : 'Generate Roadmap'}
                     </span>
                   </button>
                 </div>

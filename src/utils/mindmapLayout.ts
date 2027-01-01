@@ -1,5 +1,7 @@
 import type { DiagramData, DiagramEdge, DiagramNode, DiagramShapeType } from '../types';
 
+export type MindmapGenerationMode = 'roadmap' | 'revision';
+
 export interface MindmapTopicNode {
   label: string;
   children?: string[];
@@ -14,6 +16,7 @@ export interface MindmapTrack {
 export interface MindmapOutline {
   title: string;
   rootLabel: string;
+  mode?: MindmapGenerationMode;
   tracks: MindmapTrack[];
 }
 
@@ -77,31 +80,36 @@ function snap12(v: number): number {
  * Enforces non-overlapping column channels + disjoint track vertical bands
  * plus a final 2D AABB relaxation verification pass.
  */
-export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
-  const title = String(outline?.title || outline?.rootLabel || 'Concept Mindmap')
+export function layoutMindmapToDiagram(
+  outline: MindmapOutline,
+  modeOverride?: MindmapGenerationMode
+): DiagramData {
+  const effectiveMode: MindmapGenerationMode =
+    modeOverride || (outline?.mode === 'revision' ? 'revision' : 'roadmap');
+  const title = String(outline?.title || outline?.rootLabel || (effectiveMode === 'revision' ? 'Concept Revision Mindmap' : 'Topic Roadmap'))
     .trim()
     .slice(0, 110);
   const rootLabel = String(outline?.rootLabel || title || 'Core Overview')
     .trim()
-    .slice(0, 64);
+    .slice(0, 68);
 
   const rawTracks = Array.isArray(outline?.tracks) ? outline.tracks : [];
   const normalizedTracks: MindmapTrack[] = rawTracks
     .map((t, idx) => {
-      const trackTitle = String(t?.title || `Track ${idx + 1}`).trim().slice(0, 56);
+      const trackTitle = String(t?.title || `Topic ${idx + 1}`).trim().slice(0, 64);
       const rawNodes = Array.isArray(t?.nodes) ? t.nodes : [];
       const nodes: MindmapTopicNode[] = rawNodes
         .map((n) => ({
-          label: String(n?.label || '').trim().slice(0, 58),
+          label: String(n?.label || '').trim().slice(0, 72),
           children: Array.isArray(n?.children)
             ? n.children
-                .map((c) => String(c || '').trim().slice(0, 48))
+                .map((c) => String(c || '').trim().slice(0, 88))
                 .filter(Boolean)
-                .slice(0, 5)
+                .slice(0, 6)
             : [],
         }))
         .filter((n) => Boolean(n.label))
-        .slice(0, 6);
+        .slice(0, 8);
       return {
         title: trackTitle,
         color: t?.color,
@@ -109,7 +117,7 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
       };
     })
     .filter((t) => t.title || t.nodes.length > 0)
-    .slice(0, 8);
+    .slice(0, 10);
 
   if (normalizedTracks.length === 0) {
     normalizedTracks.push({
@@ -119,10 +127,10 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
   }
 
   // Strictly disjoint horizontal columns (x-intervals never intersect) with wide connector lanes
-  const CENTER_X = 540;
-  const HUB_W = 176;
-  const TOPIC_W = 152;
-  const LEAF_W = 148;
+  const CENTER_X = 620;
+  const HUB_W = 192;
+  const TOPIC_W = 176;
+  const LEAF_W = 184;
   const HUB_TOPIC_GAP = 84;
   const TOPIC_LEAF_GAP = 82;
   const LEAF_GAP_Y = 18;
@@ -133,7 +141,7 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
   const edges: DiagramEdge[] = [];
 
   // Root Title Card centered at top of spine
-  const rootSize = estimateNodeSize(rootLabel, 'rounded', 224, 52);
+  const rootSize = estimateNodeSize(rootLabel, 'rounded', 236, 52);
   const rootNode: DiagramNode = {
     id: 'mm-root',
     shape: 'rounded',
@@ -153,7 +161,10 @@ export function layoutMindmapToDiagram(outline: MindmapOutline): DiagramData {
     const side: 'left' | 'right' = trackIdx % 2 === 0 ? 'left' : 'right';
     const color = pickTrackColor(track.color, trackIdx);
     const hubId = `mm-hub-${trackIdx}`;
-    const hubLabel = `${String(trackIdx + 1).padStart(2, '0')}. ${track.title}`;
+    const hubLabel =
+      effectiveMode === 'roadmap'
+        ? `${String(trackIdx + 1).padStart(2, '0')}. ${track.title}`
+        : track.title;
     const hubSize = estimateNodeSize(hubLabel, 'rounded', HUB_W, 56);
 
     const topicLayouts = track.nodes.map((topic) => {

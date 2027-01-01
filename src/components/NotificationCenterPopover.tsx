@@ -136,6 +136,32 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-jan01-v279-mindmap-diagram-ide-launch',
+    tag: 'v2.79 Major Update',
+    title: 'Roadmap vs Revision Mindmaps, Crossing-Free Connectors & Open IDE Rename Focus',
+    summary:
+      'Major Update (v2.79): adds a Mindmap style chooser (Topic Roadmap vs. abstracted Concept Revision Mindmap covering every topic in brief balanced phrases/sentences), reworks Diagram connectors with staggered multi-port lanes & Card/Box defaults, restores non-wrapping toolbars with OLED Exit contrast & hold-drag multi-select, and opens Creator Studio Open IDE with a single zero-ghost renameable file plus untitled (index).(ext) skip fallback.',
+    changes: [
+      'Mindmap Style Chooser: Pick Roadmap of Topics or Concept Revision Mindmap covering every single topic evenly with crisp phrases and concise sentences in a map-only view',
+      'Crossing-Free Connectors & Fullscreen-Parity Viewing: Multi-port staggered lanes, Card/Box defaults, zero-scrollbar non-fullscreen modal with right-click hold-and-drag pan & scroll-to-zoom, hold-left-click marquee selection, pinned Exit, and OLED-readable contrast',
+      'Open IDE Instant Focus & Zero-Ghost Rename: Single root file on Creator Studio launch, immediate focus on blank inline rename for every new file/folder, and untitled (index).(last_lang_ext) naming when skipped',
+    ],
+    dateLabel: 'Jan 1, 2027',
+  },
+  {
+    id: 'chg-dec31-v278-open-ide-alerts-board-notif',
+    tag: 'v2.78 Update',
+    title: 'Standalone Liquid Glass Open IDE, Native Alerts & Board Notification Previews',
+    summary:
+      'Update (v2.78): turns Open IDE into a standalone Creator Studio Liquid Glass workspace with New Folder, external file drop import, internal drag-and-drop rearrangement, and animated right-click Download menus; adds Board card previews in Notification Center; sends native notifications for Timers, Reminders, Alarms & Timetable classes; and refines mobile Eclipse layout.',
+    changes: [
+      'Standalone Liquid Glass Open IDE: Removed cross-sync, added Folder button beside File, drag-and-drop file import, internal tree drag reordering, and spring-animated right-click Explorer menu with Download',
+      'Notification Menu & Native Alerts: Added live Board card preview alongside Tasks and native notifications for timer completions, alarms, reminders, and Timetable tasks',
+      'Mobile Layout & Eclipse Access: Kept mobile clean of desktop selection chrome with Eclipse permanently accessible',
+    ],
+    dateLabel: 'Dec 31, 2026',
+  },
+  {
     id: 'chg-dec31-v277-new-year-eclipse-perf-glow',
     tag: 'v2.77 Update',
     title: '15s Eclipse New Year, Studio Weightage (15p/30p/55p), QnA Ask Eclipse & Source Links',

@@ -509,6 +509,7 @@ export interface IdeFile {
   content: string;
   order: number;
   updatedAt?: string;
+  needsInitialRename?: boolean;
 }
 
 export interface IdeProjectData {

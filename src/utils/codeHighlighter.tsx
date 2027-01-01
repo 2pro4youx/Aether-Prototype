@@ -2026,7 +2026,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                   }
                 }
               }}
-              placeholder={placeholder || `# Enter ${langTheme.name} code... (Tab = 4 spaces · Ctrl+Enter to run)`}
+              placeholder={placeholder !== undefined ? placeholder : `# Enter ${langTheme.name} code... (Tab = 4 spaces · Ctrl+Enter to run)`}
               spellCheck={false}
               autoCapitalize="off"
               autoComplete="off"

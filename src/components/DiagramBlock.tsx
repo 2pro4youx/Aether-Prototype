@@ -752,6 +752,7 @@ export interface DiagramBlockProps {
   darkMode: boolean;
   accentColor: string;
   onChange: (next: DiagramData) => void;
+  fillContainer?: boolean;
 }
 
 export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
@@ -760,6 +761,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   darkMode,
   accentColor,
   onChange,
+  fillContainer = false,
 }) => {
   const safeData: DiagramData = useMemo(
     () =>
@@ -994,7 +996,34 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
   useEffect(() => {
     applyLivePanTransform(pan, zoom);
-  }, [pan, zoom, applyLivePanTransform, isFullscreen]);
+  }, [pan, zoom, applyLivePanTransform, isFullscreen, fillContainer]);
+
+  // Native non-passive wheel listener so scroll-to-zoom works smoothly in both fullscreen and embedded views without browser/Lenis scroll interference
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const handleNativeWheel = (e: WheelEvent) => {
+      const hasFocus =
+        document.activeElement === el ||
+        (document.activeElement instanceof Node && el.contains(document.activeElement));
+      const shouldZoom =
+        isFullscreen || fillContainer || e.ctrlKey || e.metaKey || hasFocus;
+      if (!shouldZoom) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const clampedDelta = Math.max(-120, Math.min(120, e.deltaY));
+      if (Math.abs(clampedDelta) < 0.01) return;
+      const factor = Math.exp(-clampedDelta * 0.0018);
+      applyZoom(zoomRef.current * factor, { x: e.clientX, y: e.clientY });
+    };
+    el.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleNativeWheel);
+    };
+  }, [isFullscreen, fillContainer, applyZoom]);
+
+  const activePanCleanupRef = useRef<(() => void) | null>(null);
+  const activeMarqueeCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     return () => {
@@ -1002,6 +1031,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       if (draftRafRef.current !== null) cancelAnimationFrame(draftRafRef.current);
       if (connectRafRef.current !== null) cancelAnimationFrame(connectRafRef.current);
       if (heightRafRef.current !== null) cancelAnimationFrame(heightRafRef.current);
+      activePanCleanupRef.current?.();
+      activeMarqueeCleanupRef.current?.();
     };
   }, []);
 
@@ -2013,14 +2044,14 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   const diagramCard = (
     <div
       data-diagram-block={blockId}
-      data-lenis-prevent={isFullscreen ? 'true' : undefined}
-      data-lenis-prevent-touch={isFullscreen ? 'true' : undefined}
+      data-lenis-prevent="true"
+      data-lenis-prevent-touch="true"
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
       }}
       className={`border relative flex flex-col overflow-hidden select-none ${
-        isFullscreen ? 'rounded-2xl w-full h-full' : 'rounded-2xl'
+        isFullscreen || fillContainer ? 'rounded-2xl w-full h-full flex-1 min-h-0' : 'rounded-2xl'
       } ${
         darkMode
           ? 'bg-slate-950 border-white/15 shadow-xl shadow-black/50'
@@ -2320,19 +2351,14 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       {/* Interactive Dot-Grid Canvas: Left-click hold-drag selects nodes; Right-click drag (or 1-finger touch) pans */}
       <div
         ref={canvasRef}
-        data-lenis-prevent={isFullscreen ? true : undefined}
+        data-lenis-prevent="true"
+        data-lenis-prevent-wheel="true"
         data-lenis-prevent-touch="true"
         tabIndex={0}
         onKeyDown={handleCanvasKeyDown}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
-        }}
-        onWheel={(e) => {
-          if (!e.ctrlKey && !e.metaKey && !isFullscreen) return;
-          e.preventDefault();
-          const factor = e.deltaY < 0 ? 1.1 : 0.91;
-          applyZoom(zoomRef.current * factor, { x: e.clientX, y: e.clientY });
         }}
         onPointerDown={(e) => {
           const isTouchBgPan =
@@ -2342,6 +2368,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               e.preventDefault();
             }
             e.stopPropagation();
+            e.currentTarget.focus({ preventScroll: true });
             try {
               e.currentTarget.setPointerCapture(e.pointerId);
             } catch {
@@ -2352,8 +2379,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               setSelectedEdgeId(null);
               setEditingNodeId(null);
             }
+            activePanCleanupRef.current?.();
             setRightPanActive(true);
-            rightPanDragRef.current = {
+            const dragState = {
               pointerId: e.pointerId,
               requireRmb: e.button === 2,
               startX: e.clientX,
@@ -2361,11 +2389,80 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               origPanX: panRef.current.x,
               origPanY: panRef.current.y,
             };
+            rightPanDragRef.current = dragState;
+
+            const blockContextDuringPan = (ev: MouseEvent) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+            };
+
+            const onWinMove = (ev: PointerEvent) => {
+              if (!rightPanDragRef.current) return;
+              if (rightPanDragRef.current.requireRmb && (ev.buttons & 2) === 0) {
+                finishPan(ev.pointerId);
+                return;
+              }
+              if (ev.pointerId !== dragState.pointerId) return;
+              const nextPan = {
+                x: dragState.origPanX + (ev.clientX - dragState.startX),
+                y: dragState.origPanY + (ev.clientY - dragState.startY),
+              };
+              panRef.current = nextPan;
+              if (panRafRef.current === null) {
+                panRafRef.current = requestAnimationFrame(() => {
+                  panRafRef.current = null;
+                  applyLivePanTransform(panRef.current);
+                });
+              }
+            };
+
+            const finishPan = (evPointerId?: number) => {
+              if (evPointerId !== undefined && evPointerId !== dragState.pointerId) return;
+              cleanupPanListeners();
+              if (panRafRef.current !== null) {
+                cancelAnimationFrame(panRafRef.current);
+                panRafRef.current = null;
+                applyLivePanTransform(panRef.current);
+              }
+              try {
+                if (canvasRef.current?.hasPointerCapture?.(dragState.pointerId)) {
+                  canvasRef.current.releasePointerCapture(dragState.pointerId);
+                }
+              } catch {
+                // ignore
+              }
+              rightPanDragRef.current = null;
+              setRightPanActive(false);
+              setPan(panRef.current);
+            };
+
+            const onWinUp = (ev: PointerEvent) => finishPan(ev.pointerId);
+
+            const cleanupPanListeners = () => {
+              window.removeEventListener('pointermove', onWinMove);
+              window.removeEventListener('pointerup', onWinUp);
+              window.removeEventListener('pointercancel', onWinUp);
+              window.setTimeout(() => {
+                window.removeEventListener('contextmenu', blockContextDuringPan, true);
+              }, 60);
+              if (activePanCleanupRef.current === cleanupPanListeners) {
+                activePanCleanupRef.current = null;
+              }
+            };
+
+            activePanCleanupRef.current = cleanupPanListeners;
+            window.addEventListener('pointermove', onWinMove);
+            window.addEventListener('pointerup', onWinUp);
+            window.addEventListener('pointercancel', onWinUp);
+            if (e.button === 2) {
+              window.addEventListener('contextmenu', blockContextDuringPan, true);
+            }
             return;
           }
 
           if (e.button !== 0) return;
 
+          e.currentTarget.focus({ preventScroll: true });
           setSelectedEdgeId(null);
           setEditingNodeId(null);
           if (arrowMode) {
@@ -2391,7 +2488,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             // ignore
           }
 
-          marqueeDragRef.current = {
+          activeMarqueeCleanupRef.current?.();
+          const mState = {
             pointerId: e.pointerId,
             startWorldX: wx,
             startWorldY: wy,
@@ -2399,60 +2497,24 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             initialSelection: baseSel,
             moved: false,
           };
-        }}
-        onPointerMove={(e) => {
-          if (!rightPanDragRef.current && (e.buttons & 2) !== 0) {
-            setRightPanActive(true);
-            rightPanDragRef.current = {
-              pointerId: e.pointerId,
-              requireRmb: true,
-              startX: e.clientX,
-              startY: e.clientY,
-              origPanX: panRef.current.x,
-              origPanY: panRef.current.y,
-            };
-            return;
-          }
-          if (rightPanDragRef.current) {
-            if (
-              rightPanDragRef.current.requireRmb &&
-              (e.buttons & 2) === 0
-            ) {
-              rightPanDragRef.current = null;
-              setRightPanActive(false);
-              setPan(panRef.current);
+          marqueeDragRef.current = mState;
+
+          const onMarqueeMove = (ev: PointerEvent) => {
+            if (!marqueeDragRef.current || ev.pointerId !== mState.pointerId) return;
+            const el = canvasRef.current;
+            if (!el) return;
+            const r = el.getBoundingClientRect();
+            const curZ = zoomRef.current || 1;
+            const curWx = (ev.clientX - r.left - panRef.current.x) / curZ;
+            const curWy = (ev.clientY - r.top - panRef.current.y) / curZ;
+            if (!mState.moved && Math.hypot(curWx - mState.startWorldX, curWy - mState.startWorldY) * curZ < 4) {
               return;
             }
-            if (rightPanDragRef.current.pointerId !== e.pointerId) return;
-            const nextPan = {
-              x: rightPanDragRef.current.origPanX + (e.clientX - rightPanDragRef.current.startX),
-              y: rightPanDragRef.current.origPanY + (e.clientY - rightPanDragRef.current.startY),
-            };
-            panRef.current = nextPan;
-            if (panRafRef.current === null) {
-              panRafRef.current = requestAnimationFrame(() => {
-                panRafRef.current = null;
-                applyLivePanTransform(panRef.current);
-              });
-            }
-            return;
-          }
-
-          if (marqueeDragRef.current && marqueeDragRef.current.pointerId === e.pointerId) {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const z = zoomRef.current || 1;
-            const wx = (e.clientX - rect.left - panRef.current.x) / z;
-            const wy = (e.clientY - rect.top - panRef.current.y) / z;
-            const m = marqueeDragRef.current;
-
-            if (!m.moved && Math.hypot(wx - m.startWorldX, wy - m.startWorldY) * z < 4) {
-              return;
-            }
-            m.moved = true;
-            const minX = Math.min(m.startWorldX, wx);
-            const maxX = Math.max(m.startWorldX, wx);
-            const minY = Math.min(m.startWorldY, wy);
-            const maxY = Math.max(m.startWorldY, wy);
+            mState.moved = true;
+            const minX = Math.min(mState.startWorldX, curWx);
+            const maxX = Math.max(mState.startWorldX, curWx);
+            const minY = Math.min(mState.startWorldY, curWy);
+            const maxY = Math.max(mState.startWorldY, curWy);
             setMarqueeBox({ x1: minX, y1: minY, x2: maxX, y2: maxY });
 
             const hitIds = dataRef.current.nodes
@@ -2460,78 +2522,48 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                 (n) => n.x + n.w >= minX && n.x <= maxX && n.y + n.h >= minY && n.y <= maxY
               )
               .map((n) => n.id);
-            const combined = m.additive
-              ? Array.from(new Set([...m.initialSelection, ...hitIds]))
+            const combined = mState.additive
+              ? Array.from(new Set([...mState.initialSelection, ...hitIds]))
               : hitIds;
             setSelectedNodeIds(combined);
-          }
-        }}
-        onPointerUp={(e) => {
-          if (rightPanDragRef.current && rightPanDragRef.current.pointerId === e.pointerId) {
-            try {
-              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                e.currentTarget.releasePointerCapture(e.pointerId);
-              }
-            } catch {
-              // ignore
+          };
+
+          const cleanupMarquee = () => {
+            window.removeEventListener('pointermove', onMarqueeMove);
+            window.removeEventListener('pointerup', onMarqueeUp);
+            window.removeEventListener('pointercancel', onMarqueeUp);
+            if (activeMarqueeCleanupRef.current === cleanupMarquee) {
+              activeMarqueeCleanupRef.current = null;
             }
-            if (panRafRef.current !== null) {
-              cancelAnimationFrame(panRafRef.current);
-              panRafRef.current = null;
-              applyLivePanTransform(panRef.current);
-            }
-            rightPanDragRef.current = null;
-            setRightPanActive(false);
-            setPan(panRef.current);
-          }
-          if (marqueeDragRef.current && marqueeDragRef.current.pointerId === e.pointerId) {
+          };
+
+          const onMarqueeUp = (ev: PointerEvent) => {
+            if (ev.pointerId !== mState.pointerId) return;
+            cleanupMarquee();
             try {
-              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                e.currentTarget.releasePointerCapture(e.pointerId);
+              if (canvasRef.current?.hasPointerCapture?.(mState.pointerId)) {
+                canvasRef.current.releasePointerCapture(mState.pointerId);
               }
             } catch {
               // ignore
             }
             marqueeDragRef.current = null;
             setMarqueeBox(null);
-          }
-        }}
-        onPointerCancel={(e) => {
-          if (rightPanDragRef.current && rightPanDragRef.current.pointerId === e.pointerId) {
-            if (panRafRef.current !== null) {
-              cancelAnimationFrame(panRafRef.current);
-              panRafRef.current = null;
-              applyLivePanTransform(panRef.current);
-            }
-            rightPanDragRef.current = null;
-            setRightPanActive(false);
-            setPan(panRef.current);
-          }
-          if (marqueeDragRef.current && marqueeDragRef.current.pointerId === e.pointerId) {
-            marqueeDragRef.current = null;
-            setMarqueeBox(null);
-          }
-        }}
-        onPointerLeave={(e) => {
-          if (rightPanDragRef.current && !e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-            if (panRafRef.current !== null) {
-              cancelAnimationFrame(panRafRef.current);
-              panRafRef.current = null;
-              applyLivePanTransform(panRef.current);
-            }
-            rightPanDragRef.current = null;
-            setRightPanActive(false);
-            setPan(panRef.current);
-          }
+          };
+
+          activeMarqueeCleanupRef.current = cleanupMarquee;
+          window.addEventListener('pointermove', onMarqueeMove);
+          window.addEventListener('pointerup', onMarqueeUp);
+          window.addEventListener('pointercancel', onMarqueeUp);
         }}
         className={`group/canvas relative w-full overflow-hidden outline-none touch-none ${
-          !isFullscreen ? 'max-h-[58dvh] sm:max-h-none' : ''
+          !isFullscreen && !fillContainer ? 'max-h-[58dvh] sm:max-h-none' : ''
         } ${
           arrowMode ? 'cursor-crosshair' : 'cursor-default'
         }`}
         style={{
-          height: isFullscreen ? 'calc(100vh - 96px)' : `${canvasHeight}px`,
-          flex: isFullscreen ? '1 1 auto' : undefined,
+          height: isFullscreen || fillContainer ? undefined : `${canvasHeight}px`,
+          flex: isFullscreen || fillContainer ? '1 1 auto' : undefined,
           backgroundColor: canvasBg,
           contain: 'layout style paint',
         }}
@@ -3490,8 +3522,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         </AnimatePresence>
       </div>
 
-      {/* Subtle Bottom Canvas Resize Grip (hidden in fullscreen) */}
-      {!isFullscreen && (
+      {/* Subtle Bottom Canvas Resize Grip (hidden in fullscreen or fillContainer mode) */}
+      {!isFullscreen && !fillContainer && (
         <div
           onPointerDown={handleCanvasHeightDrag}
           title="Drag to resize diagram height"

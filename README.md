@@ -7,7 +7,7 @@
 [![Terms & Conditions](https://img.shields.io/badge/Terms_%26_Conditions-Read-7c3aed?style=for-the-badge&logo=bookstack&logoColor=white)](./TERMS_AND_CONDITIONS.md)
 [![Use Case: Educational & Local Only](https://img.shields.io/badge/Purpose-Educational_%26_Local_Only-f59e0b?style=for-the-badge&logo=bookstack&logoColor=white)](#-terms-of-use)
 [![Redistribution: Prohibited](https://img.shields.io/badge/Redistribution_%26_Hosting-Strictly_Prohibited-991b1b?style=for-the-badge&logo=probot&logoColor=white)](#-terms-of-use)
-[![Milestone: Major Pre-Beta](https://img.shields.io/badge/Milestone-Pre--Beta_(v2.77)-8b5cf6?style=for-the-badge&logo=rocket&logoColor=white)](#-recent-update--v277)
+[![Milestone: Major Pre-Beta](https://img.shields.io/badge/Milestone-Pre--Beta_(v2.79)-8b5cf6?style=for-the-badge&logo=rocket&logoColor=white)](#-recent-update--v279)
 
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.x-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -21,30 +21,32 @@
 
 ---
 
-## 🚀 Recent Update — `v2.77` (**Update**)
+## 🚀 Recent Update — `v2.79` (**Major Update**)
 
-### 🌑 December 31, 2026 — **15s Eclipse New Year Celebration, Studio Weightage Profiles (`15p / 30p / 55p`), QnA Ask Eclipse, Clickable Source Tags & Legal Docs** (`v2.77`)
-* **15-Second Eclipse New Year Celebration (`Jan 1` Launch & `12:00 AM` Rollover):** Celebrates the full calendar day of January 1 automatically on startup (and triggers live right at `12:00 AM` midnight rollover on Jan 1) with a GPU-composited **15-second Eclipse choreography** — converging lunar-solar syzygy → diamond-ring totality → Golden New Year Moon bloom & 60fps canvas celestial fireworks → serene dawn dissolve (with `Skip`, `Esc` support, and automatic Low-End Mode particle scaling).
-* **Content Weightage Selector for Essential Notes & Briefing Docs:** Choose depth before synthesis — **Basic** (Default, `~15 pages ±5 SD`), **Concept** (Expanded mechanisms & derivations, `~30 pages ±5 SD`), or **Understanding** (Maximum-depth instructional prose with paragraphs, step-by-step walkthroughs & worked examples, `~55 pages ±5 SD`) powered by multi-part continuation synthesis and PDF scope tracking.
-* **Studio Generator Stop Button, QnA Fix & Ask Eclipse:** Added one-click **Stop** cancellation buttons inside Studio Generators and the Source FAQ builder, fixed empty/truncated **QnA** question generation with schema + array recovery, hid raw source citations under FAQ questions, and added **Ask Eclipse** per question to open Eclipse directly on that prompt.
-* **Clickable Tagged Source Links Across All 3 AI Agents:** Source citations in **Eclipse**, **Gemini Workspace**, and **Aether Studio** automatically linkify and redirect straight to opening the referenced source viewer modal.
-* **Standalone Privacy Policy & Terms Pages:** Added separate standalone HTML routes (`/privacy.html` & `/terms.html`) alongside Markdown policy docs (`PRIVACY_POLICY.md` & `TERMS_AND_CONDITIONS.md`) and an in-app Legal Policies modal in Settings & Onboarding.
-* **Zero-Lag Eclipse Transitions, Boot Stability & Stationary Studio Glow:** Resolved frame-drop stutter during Eclipse Agent opening, closing, view-mode resizing, minimize/hide animations, and Studio/Aether-Note workspace switching while fixing local startup stalls and preserving continuous cursor glow in Workspaces Studio.
+### 🌌 January 1, 2027 — **Dual-Mode Roadmap & Revision Mindmaps, Crossing-Free Multi-Port Diagrams & Zero-Ghost Open IDE** (`v2.79` — Major Update)
+* **Mindmap Mode Chooser (`Topic Roadmap` vs. `Concept Revision Mindmap`):** Clicking **Mindmap** in Studio Generators lets you choose between generating a sequential **Roadmap of Topics** or an abstracted **Concept Revision Mindmap** capturing **every single topic proportionally in balanced detail** using concise high-recall phrases and short sentences, rendered cleanly as a pure Diagram Map with **zero-scrollbar non-fullscreen framing**, **right-click hold-and-drag panning**, and **scroll-to-zoom** matching fullscreen.
+* **Crossing-Free Multi-Port Diagram & Mindmap Engine:** Upgraded `DiagramBlock` & Mindmap layouts with multiple connection ports per block side, crossing-free staggered routing lanes with clamped Bezier / orthogonal connectors, branch-matched colors & anchor dots, **Card** & **Box** default blocks, **hold-drag left-click** marquee multi-selection, non-wrapping toolbars with **Exit** pinned top-right, and high-contrast Exit/Close controls readable on **OLED** and every palette.
+* **Creator Studio Open IDE Launch & Zero-Ghost Rename UX:** Launching **Open IDE** via Creator Studio starts cleanly with a **single root file** immediately prompting inline rename; creating any new file or folder **reliably focuses** a blank rename input with **zero filler or ghost placeholder text**, falling back to `untitled (index_no).(last_language_used_extension)` when skipped.
+
+### ⚡ December 31, 2026 — **Standalone Liquid Glass Open IDE, Native Timer/Alarm/Timetable Alerts & Board Notifications** (`v2.78`)
+* **Standalone Liquid Glass Open IDE (`Creator Studio`):** Separated **Open IDE** from Studio Generators into an independent Creator Studio Liquid Glass VS Code workspace (removing cross-block sync), complete with **New File & New Folder** header buttons, **drag-and-drop external file import**, **internal drag-and-drop file/folder rearrangement**, and **spring-animated frosted right-click context menus** offering **Download**, Rename, Duplicate, Delete, and Move to Root.
+* **Board Notification Card & Native Alerts Engine:** Added live **Board** card previews alongside Tasks inside the Notification Center menu, and wired native completion & reminder notifications for **Timers**, **Reminders**, **triggered Alarms**, and upcoming **Timetable** sessions.
+* **Mobile Selection Cleanup & Accessible Eclipse:** Removed desktop selection controls from the mobile view while keeping Eclipse consistently anchored and unhidden.
 
 ### 🧭 Quick Navigation
 
 | Section | Jump To | Summary |
 | :--- | :--- | :--- |
-| 🚀 **Recent Update (`v2.77`)** | [Recent Update](#-recent-update--v277) | Latest Release (Dec 31, 2026) |
+| 🚀 **Recent Update (`v2.79`)** | [Recent Update](#-recent-update--v279) | Latest Releases (`v2.79` & `v2.78`) |
 | 📖 **Overview** | [Overview](#-overview) | Core mission & architecture summary |
-| ✨ **Key Modules & Features** | [Key Modules & Features](#-key-modules--features) | Dashboard, Aether Studio, Aether-Note, Eclipse & PWA |
+| ✨ **Key Modules & Features** | [Key Modules & Features](#-key-modules--features) | Dashboard, Aether Studio, Aether-Note, Open IDE, Eclipse & PWA |
 | 🛠️ **Tech Stack** | [Tech Stack](#-tech-stack) | Frontend, Express/Vite proxy & offline/cloud storage |
 | 💻 **Running Locally** | [Running Locally](#-running-locally-educational-use) | Setup instructions & environment variables |
 | 🚫 **Terms of Use** | [Terms of Use](#-terms-of-use) | Permitted educational study vs. prohibited redistribution |
 | 🛡️ **Privacy Policy** | [Privacy Policy](./PRIVACY_POLICY.md) | Local-first storage, optional Cloud Sync & BYOK Gemini keys |
 | ⚖️ **Terms & Conditions** | [Terms & Conditions](./TERMS_AND_CONDITIONS.md) | Legal terms, acceptable use & warranty notice |
 | 📜 **License & Legal Notice** | [License & Legal Notice](#-license--legal-notice) | Proprietary copyright notice |
-| 🗂️ **Previous Updates** | [Previous Updates & Release Archive](#-previous-updates--release-archive) | Synced historical changelog (`v2.76` → Pre-Beta) |
+| 🗂️ **Previous Updates** | [Previous Updates & Release Archive](#-previous-updates--release-archive) | Synced historical changelog (`v2.77` → Pre-Beta) |
 
 ---
 
@@ -128,6 +130,10 @@ This software and its accompanying source files are made viewable strictly for *
 ## 🗂️ Previous Updates & Release Archive
 
 > Synchronized with the in-app **What's New in Aether** changelog (`ReleaseChangelogModal`).
+
+### 🌑 December 31, 2026 — **15s Eclipse New Year Celebration, Studio Weightage Profiles (`15p / 30p / 55p`), QnA Ask Eclipse, Clickable Source Tags & Legal Docs** (`v2.77`)
+* **15-Second Eclipse New Year Celebration (`Jan 1` Launch & `12:00 AM` Rollover):** Celebrates January 1 with a GPU-composited 4-act solar-lunar totality & Golden New Year fireworks show (`Skip` / `Esc` supported).
+* **Content Weightage Selector (`15p / 30p / 55p`), Generator Stop Controls & Clickable Source Links:** Choose Basic, Concept, or Understanding depth for Essential Notes & Briefing Docs, cancel runs anytime, open tagged sources across all 3 AI agents, launch Ask Eclipse from repaired QnA answers, and access standalone `/privacy.html`, `/terms.html`, and downloadable branding assets.
 
 ### 🔥 December 30, 2026 — **Interactive Source FAQ Lab, 12-Test Coding IDE & VS Code Inline PTY Terminal** (`v2.76` — Major Update)
 * **Reworked Source FAQ Pop-Up Lab (`Aether Studio`):** Launching **Source FAQ** opens a liquid-glass configurator supporting **MCQ**, **MSQ**, **T/F**, **Assertion & Reason**, **QnA**, **Case Study**, and **Coding Questions** with custom **Size of FAQ** (`1–20`), zero duplication, and comprehensive source coverage.

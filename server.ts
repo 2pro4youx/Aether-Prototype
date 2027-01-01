@@ -3285,7 +3285,10 @@ app.post('/api/gemini/mindmap', async (req, res) => {
       sources?: unknown;
       title?: unknown;
       model?: unknown;
+      mode?: unknown;
     };
+    const mindmapMode: 'roadmap' | 'revision' =
+      body.mode === 'revision' ? 'revision' : 'roadmap';
 
     const rawSources = Array.isArray(body.sources) ? body.sources : [];
     if (rawSources.length === 0) {
@@ -3321,18 +3324,30 @@ app.post('/api/gemini/mindmap', async (req, res) => {
     const combinedSources = sourceChunks.join('\n\n');
 
     const mindmapPrompt =
-      `Build a clean, roadmap.sh-style hierarchical Mindmap JSON organizing ALL key themes, modules, concepts, and subtopics across these ${boundedSources.length} source(s) for "${titleBase}".\n` +
-      `STRICT DESIGN RULES:\n` +
-      `1. "title": Clear mindmap title (e.g. "${titleBase} — Concept Roadmap").\n` +
-      `2. "rootLabel": Short 2-5 word core subject anchor.\n` +
-      `3. "tracks": 4 to 7 sequential major milestone tracks spanning all sources cleanly.\n` +
-      `   - Each track has a crisp "title" (2-5 words, NO numbering prefix) and 2 to 5 core "nodes".\n` +
-      `   - Each node has a concise "label" (2-6 words max, readable card text) and optional "children" (1 to 4 concise leaf subtopics, 2-5 words each).\n` +
-      `4. Merge duplicates cleanly across sources and maintain logical progression from foundations -> mechanisms -> applications.\n` +
-      `5. Return strictly valid JSON matching the schema.\n\nSOURCES:\n${combinedSources}`;
+      mindmapMode === 'revision'
+        ? `Build an abstracted Concept Revision Mindmap JSON designed for fast, complete revision of EVERY SINGLE topic and concept across these ${boundedSources.length} source(s) for "${titleBase}".\n` +
+          `STRICT REVISION & ABSTRACTION RULES:\n` +
+          `1. "title": Clear title ending with "— Concept Revision Mindmap" (e.g. "${titleBase} — Concept Revision Mindmap").\n` +
+          `2. "rootLabel": Short 2-5 word core subject anchor.\n` +
+          `3. "tracks": 5 to 9 balanced concept clusters covering EVERY chapter, module, and topic proportionally across all sources (never over-focusing on early chapters while skipping later topics).\n` +
+          `   - Each track has a concise "title" (2-5 words, NO numbering prefix) and 3 to 7 core topic "nodes".\n` +
+          `   - Each node has a crisp "label" (2-6 words naming the exact topic/concept) and 2 to 4 "children" written as brief phrases or crisp single-sentence revision takeaways (4-12 words each) capturing the key definition, rule, mechanism, or contrast.\n` +
+          `4. Keep every label abstracted and scannable — zero paragraphs, balanced detail across all topics, and complete source coverage.\n` +
+          `5. Return strictly valid JSON matching the schema.\n\nSOURCES:\n${combinedSources}`
+        : `Build a clean, roadmap.sh-style sequential Topic Roadmap JSON organizing EVERY key topic, milestone, and subtopic across these ${boundedSources.length} source(s) for "${titleBase}".\n` +
+          `STRICT ROADMAP DESIGN RULES:\n` +
+          `1. "title": Clear title ending with "— Topic Roadmap" (e.g. "${titleBase} — Topic Roadmap").\n` +
+          `2. "rootLabel": Short 2-5 word core subject anchor.\n` +
+          `3. "tracks": 5 to 9 sequential milestone tracks spanning EVERY topic proportionally across all sources.\n` +
+          `   - Each track has a crisp "title" (2-5 words, NO numbering prefix) and 3 to 6 core "nodes".\n` +
+          `   - Each node has a concise "label" (2-6 words max) and 2 to 4 "children" written as brief learning phrases or short crisp one-line descriptions (3-10 words each) so every single topic gets balanced detail.\n` +
+          `4. Merge duplicates cleanly across sources and maintain logical progression from foundations -> mechanisms -> applications.\n` +
+          `5. Return strictly valid JSON matching the schema.\n\nSOURCES:\n${combinedSources}`;
 
     const mindmapSystemInstruction =
-      'You are an information architect specializing in clean roadmap.sh knowledge maps. Output strictly valid JSON adhering to the schema with crisp, scannable labels (no verbose paragraphs inside node labels) covering all source themes.';
+      mindmapMode === 'revision'
+        ? 'You are a curriculum distiller creating abstracted Concept Revision Mindmaps. Cover EVERY single topic in balanced detail using brief phrases and short one-sentence takeaways (no long paragraphs). Output strictly valid JSON matching {"title","rootLabel","tracks"}.'
+        : 'You are an information architect specializing in clean roadmap.sh Topic Roadmaps. Cover EVERY topic cleanly in logical sequence with crisp labels and brief phrases (no long paragraphs). Output strictly valid JSON matching {"title","rootLabel","tracks"}.';
 
     const interactionsSchema = {
       type: 'object',

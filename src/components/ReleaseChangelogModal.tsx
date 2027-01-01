@@ -47,6 +47,38 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v279-mindmap-diagram-ide-launch',
+    category: 'ai',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Jan 1, 2027 · v2.79',
+    tag: 'v2.79 Major Update',
+    title: 'Dual-Mode Mindmap Chooser, Crossing-Free Multi-Port Diagrams & Zero-Ghost Open IDE Launch',
+    summary:
+      'Major Update (v2.79): adds a Mindmap style chooser (Roadmap of Topics vs. Concept Revision Mindmap with every topic abstracted in brief balanced phrases/sentences), reworks Diagram & Mindmap connectors with crossing-free staggered lanes, multi-port attachment sites, Card & Box defaults, hold-drag left-click marquee selection, OLED Exit contrast, and pinned non-wrapping toolbars, and upgrades Open IDE launch & file/folder creation with immediate blank rename focus and untitled (index).(ext) fallback.',
+    bullets: [
+      'Roadmap vs. Concept Revision Mindmap Chooser — Clicking Mindmap lets you choose a sequential Topic Roadmap or an abstracted Concept Revision Mindmap covering every topic proportionally with brief high-recall phrases and concise one-sentence takeaways, displayed purely as an interactive Diagram Map.',
+      'Reworked Crossing-Free Diagram Connectors & Multi-Port Blocks — Upgraded DiagramBlock with multiple connection sites per edge, staggered horizontal/vertical routing lanes with rounded orthogonal or clamped Bezier curves, crossing halos, branch-matched colors, and Card/Box default block shapes.',
+      'Fullscreen-Parity Non-Fullscreen Viewing, Marquee & Contrast — View generated diagrams cleanly without page scrollbars with working right-click hold-and-drag panning and scroll-to-zoom, hold-drag left click for rectangular marquee multi-select, keep shape/layout buttons grouped with Exit pinned top-right, and auto-adapt Exit/Close contrast on OLED & every theme.',
+      'Single-File Creator Studio IDE Launch & Zero-Ghost Rename — Launching Open IDE via Creator Studio starts with a single root file prompting immediate inline rename; creating any new file or folder auto-focuses an empty rename box with zero filler/ghost text and falls back to untitled (index).(last_lang_ext) if skipped.',
+    ],
+  },
+  {
+    id: 'rel-v278-open-ide-alerts-board-notif-liquid-glass',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 31, 2026 · v2.78',
+    tag: 'v2.78 Update',
+    title: 'Standalone Liquid Glass Open IDE, Native Timer/Alarm/Timetable Alerts, Board Notifications & Mobile Refinement',
+    summary:
+      'Update (v2.78): turns Open IDE into a standalone Creator Studio Liquid Glass workspace with New Folder controls, drag-and-drop file import, internal tree rearrangement, and frosted animated right-click Download menus; adds live Board card previews inside Notification Center; dispatches native alerts for Timers, Reminders, Alarms, and Timetable classes; and keeps Eclipse accessible on mobile without desktop selection chrome.',
+    bullets: [
+      'Standalone Liquid Glass Open IDE (No Cross-Sync) — Moved Open IDE out of Studio Generators into Creator Studio as an independent VS Code Liquid Glass workspace with File & Folder creation buttons, external drag-and-drop file import, drag-and-drop file/folder rearrangement, and spring-animated right-click context menus with Download, Rename, Duplicate, and Move to Root.',
+      'Board Card Preview in Notification Center — View live Board column summaries and task previews alongside Tasks directly inside the top Notification Center menu.',
+      'Native Timer, Alarm, Reminder & Timetable Notifications — Fires instant notifications when countdown timers or reminders complete, when alarms ring, and ahead of scheduled Timetable sessions.',
+      'Mobile Layout & Persistent Eclipse — Excludes desktop selection controls from mobile layouts while keeping Eclipse anchored cleanly and always accessible.',
+    ],
+  },
+  {
     id: 'rel-v277-new-year-eclipse-perf-glow',
     category: 'ai',
     releaseGroup: 'dec25-late',
