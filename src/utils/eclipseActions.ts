@@ -544,7 +544,7 @@ Supported \`type\` values and exact JSON schemas:
 9. \`delete_dashboard_card\`:
    { "type": "delete_dashboard_card", "title": "Remove Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardId": string } }
 10. \`create_workspace\`:
-   { "type": "create_workspace", "title": "Create Workspace: ...", "summary": "...", "details": ["..."], "payload": { "name": string, "description"?: string, "folder"?: string, "mode"?: "full"|"onenote-only", "starred"?: boolean, "openNow"?: boolean } }
+   { "type": "create_workspace", "title": "Create Workspace: ...", "summary": "...", "details": ["..."], "payload": { "name": string, "description"?: string, "folder"?: string, "mode"?: "full"|"onenote-only"|"ide-only", "starred"?: boolean, "openNow"?: boolean } }
 11. \`update_workspace\`:
    { "type": "update_workspace", "title": "Update Workspace: ...", "summary": "...", "details": ["..."], "payload": { "workspaceId": string, "updates": { "name"?: string, "description"?: string, "folder"?: string, "starred"?: boolean, "color"?: string, "isClosed"?: boolean } } }
 12. \`open_workspace\`:

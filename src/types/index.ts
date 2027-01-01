@@ -494,7 +494,7 @@ export interface Workspace {
   name: string;
   description?: string;
   folder: string; // e.g. 'Assorted Workspaces', 'NotebookLM Research', etc.
-  mode?: 'full' | 'onenote-only';
+  mode?: 'full' | 'onenote-only' | 'ide-only';
   createdAt: string;
   updatedAt: string;
   color?: string;

@@ -620,7 +620,7 @@ export function parseAndValidateBackupFile(rawText: string):
       name: typeof w.name === 'string' && w.name.trim() ? w.name.trim() : `Imported Workspace ${idx + 1}`,
       description: typeof w.description === 'string' ? w.description : undefined,
       folder: typeof w.folder === 'string' && w.folder.trim() ? w.folder.trim() : 'Assorted Workspaces',
-      mode: w.mode === 'onenote-only' ? 'onenote-only' : 'full',
+      mode: w.mode === 'onenote-only' ? 'onenote-only' : w.mode === 'ide-only' ? 'ide-only' : 'full',
       color: typeof w.color === 'string' ? w.color : undefined,
       starred: Boolean(w.starred),
       isClosed: Boolean(w.isClosed),

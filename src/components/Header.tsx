@@ -16,6 +16,7 @@ import {
   AppWindow,
   Bell,
   Search,
+  Code2,
 } from 'lucide-react';
 import { HeaderConnectivityMoon } from './HeaderConnectivityMoon';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -55,7 +56,7 @@ interface HeaderProps {
   isStageHidden?: boolean;
   onToggleMobileSettings?: () => void;
   isStudioMode?: boolean;
-  workspaceMode?: 'full' | 'onenote-only';
+  workspaceMode?: 'full' | 'onenote-only' | 'ide-only';
   activeWorkspaceId?: string;
   activeStudioSurface?: StudioSurface;
   onSelectStudioSurface?: (surface: StudioSurface) => void;
@@ -1459,7 +1460,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       />
 
                       {/* Gemini Workspace */}
-                      {workspaceMode !== 'onenote-only' && (
+                      {workspaceMode === 'full' && (
                         <button
                           type="button"
                           onClick={() => onSelectStudioSurface?.('gemini')}
@@ -1492,7 +1493,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       )}
 
                       {/* Aether Studio */}
-                      {workspaceMode !== 'onenote-only' && (
+                      {workspaceMode === 'full' && (
                         <button
                           type="button"
                           onClick={() => onSelectStudioSurface?.('notebooklm')}
@@ -1524,36 +1525,53 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         </button>
                       )}
 
-                      {/* Aether Notes */}
-                      <button
-                        type="button"
-                        onClick={() => onSelectStudioSurface?.('onenote')}
-                        className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
-                          activeStudioSurface === 'onenote'
-                            ? 'font-bold'
-                            : darkMode
-                            ? 'text-slate-300 hover:text-white hover:bg-white/5'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                        }`}
-                        style={
-                          activeStudioSurface === 'onenote'
-                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
-                            : undefined
-                        }
-                        title="Aether Notes"
-                        aria-label="Aether Notes"
-                      >
-                        {activeStudioSurface === 'onenote' && (
-                          <motion.span
-                            layoutId="studio-header-active-pill"
-                            transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.7 }}
-                            className="absolute inset-0 rounded-full border pointer-events-none"
-                            style={getStudioTabStyle('onenote')}
-                          />
-                        )}
-                        <FileText className="w-3.5 h-3.5 relative z-10 shrink-0" />
-                        <span className="header-adaptive-label relative z-10">Aether Notes</span>
-                      </button>
+                      {/* Standalone IDE Pill (when workspaceMode === 'ide-only') */}
+                      {workspaceMode === 'ide-only' ? (
+                        <span
+                          className="header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border"
+                          style={{
+                            backgroundColor: 'rgba(56, 189, 248, 0.16)',
+                            borderColor: 'rgba(56, 189, 248, 0.45)',
+                            color: darkMode ? '#7dd3fc' : '#0284c7',
+                            boxShadow: '0 2px 10px rgba(56, 189, 248, 0.18)',
+                          }}
+                          title="Standalone Aether IDE"
+                        >
+                          <Code2 className="w-3.5 h-3.5 relative z-10 shrink-0" />
+                          <span className="header-adaptive-label relative z-10">Aether IDE</span>
+                        </span>
+                      ) : (
+                        /* Aether Notes */
+                        <button
+                          type="button"
+                          onClick={() => onSelectStudioSurface?.('onenote')}
+                          className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                            activeStudioSurface === 'onenote'
+                              ? 'font-bold'
+                              : darkMode
+                              ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                          }`}
+                          style={
+                            activeStudioSurface === 'onenote'
+                              ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                              : undefined
+                          }
+                          title="Aether Notes"
+                          aria-label="Aether Notes"
+                        >
+                          {activeStudioSurface === 'onenote' && (
+                            <motion.span
+                              layoutId="studio-header-active-pill"
+                              transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.7 }}
+                              className="absolute inset-0 rounded-full border pointer-events-none"
+                              style={getStudioTabStyle('onenote')}
+                            />
+                          )}
+                          <FileText className="w-3.5 h-3.5 relative z-10 shrink-0" />
+                          <span className="header-adaptive-label relative z-10">Aether Notes</span>
+                        </button>
+                      )}
 
                       {onOpenCommandPalette && (
                         <>

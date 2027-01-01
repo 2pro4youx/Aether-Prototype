@@ -61,7 +61,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
   darkMode = true,
   activePalette,
 }) => {
-  const [pendingWorkspaceType, setPendingWorkspaceType] = useState<'notebook' | 'onenote' | null>(null);
+  const [pendingWorkspaceType, setPendingWorkspaceType] = useState<'notebook' | 'onenote' | 'ide' | null>(null);
   const [workspaceTitle, setWorkspaceTitle] = useState('');
   const [workspaceDescription, setWorkspaceDescription] = useState('');
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -213,9 +213,9 @@ export const CreateModal: React.FC<CreateModalProps> = ({
       type: 'ide' as const,
       title: 'Open IDE',
       description:
-        'Aether Liquid Glass VS Code editor with live two-way sync to Aether-Note code blocks and integrated PTY terminal.',
+        'Standalone Aether Liquid Glass VS Code workspace with integrated PTY terminal and live two-way sync to Aether-Note code blocks.',
       icon: Code2,
-      badge: 'VS Code Sync',
+      badge: 'Standalone',
       gradient: 'from-sky-500/20 to-cyan-500/20',
       border: 'border-sky-500/40',
       iconColor: 'text-sky-400',
@@ -300,7 +300,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
     : undefined;
 
   const handleSelectOption = (type: CreationItemType) => {
-    if (type === 'notebook' || type === 'onenote') {
+    if (type === 'notebook' || type === 'onenote' || type === 'ide') {
       setWorkspaceTitle('');
       setWorkspaceDescription('');
       setPendingWorkspaceType(type);
@@ -427,7 +427,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
                     darkMode ? 'text-slate-400' : 'text-slate-600'
                   }`}
                 >
-                  Launch a grounded Aether Studio workspace or a standalone Aether-Note notebook — additional studios are in development.
+                  Launch a grounded Aether Studio workspace, standalone Aether-Note notebook, or standalone Open IDE workspace — additional studios are in development.
                 </p>
               </div>
 
@@ -576,7 +576,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
                           className="relative z-10 pt-1.5 sm:pt-2 flex items-center justify-between text-xs font-semibold"
                           style={{ color: opt.type === 'ide' ? '#38bdf8' : primaryColor }}
                         >
-                          <span>{opt.type === 'ide' ? 'Launch Live IDE' : 'Configure & Create'}</span>
+                          <span>Configure & Create</span>
                           <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                         </div>
                       )}
@@ -708,6 +708,8 @@ export const CreateModal: React.FC<CreateModalProps> = ({
                           placeholder={
                             pendingWorkspaceType === 'onenote'
                               ? 'e.g. Organic Chemistry Notes'
+                              : pendingWorkspaceType === 'ide'
+                              ? 'e.g. Algorithms & Systems Lab'
                               : 'e.g. Distributed Consensus Systems'
                           }
                           className={`w-full px-3.5 py-2.5 rounded-xl border text-xs transition focus:outline-none focus:ring-2 select-text ${
@@ -740,7 +742,11 @@ export const CreateModal: React.FC<CreateModalProps> = ({
                           rows={3}
                           value={workspaceDescription}
                           onChange={(e) => setWorkspaceDescription(e.target.value)}
-                          placeholder="Outline key topics, study goals, or source context..."
+                          placeholder={
+                            pendingWorkspaceType === 'ide'
+                              ? 'Outline project modules, languages, or synced Aether-Note code notebooks...'
+                              : 'Outline key topics, study goals, or source context...'
+                          }
                           className={`w-full px-3.5 py-2.5 rounded-xl border text-xs transition focus:outline-none focus:ring-2 resize-none select-text ${
                             darkMode
                               ? 'bg-slate-950/60 border-white/15 text-white placeholder:text-slate-500'

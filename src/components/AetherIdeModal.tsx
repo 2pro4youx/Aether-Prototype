@@ -18,6 +18,8 @@ import {
   Maximize2,
   Minimize2,
   NotebookPen,
+  ArrowLeft,
+  ExternalLink,
 } from 'lucide-react';
 import type {
   Workspace,
@@ -54,6 +56,15 @@ export interface AetherIdeModalProps {
   ) => string | void;
   darkMode: boolean;
   activePalette: ColorPalette;
+  standalone?: boolean;
+  workspaceName?: string;
+  onJumpToCodeBlockNote?: (
+    workspaceId: string,
+    notebookId: string,
+    sectionId: string,
+    pageId: string,
+    blockId: string
+  ) => void;
 }
 
 interface IndexedCodeFile {
@@ -116,7 +127,11 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
   onCreateCodeBlock,
   darkMode,
   activePalette,
+  standalone = false,
+  workspaceName,
+  onJumpToCodeBlockNote,
 }) => {
+  const lastWorkspaceIdRef = React.useRef<string | undefined>(activeWorkspaceId);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
@@ -188,14 +203,28 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
   const [activeTabId, setActiveTabId] = useState<string>(SCRATCHPAD_ID);
   const [justSyncedBadge, setJustSyncedBadge] = useState(false);
 
-  // Determine preferred default target when opened or when initialBlockId changes
+  // Determine preferred default target when opened, when activeWorkspaceId switches, or when initialBlockId changes
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen && !standalone) return;
     if (initialBlockId && filesById.has(initialBlockId)) {
       setOpenTabIds((prev) => (prev.includes(initialBlockId) ? prev : [initialBlockId, ...prev]));
       setActiveTabId(initialBlockId);
+      lastWorkspaceIdRef.current = activeWorkspaceId;
       return;
     }
+
+    const wsChanged = lastWorkspaceIdRef.current !== activeWorkspaceId;
+    if (wsChanged) {
+      lastWorkspaceIdRef.current = activeWorkspaceId;
+      const nextWsFiles = indexedFiles.filter((f) => f.workspaceId === activeWorkspaceId);
+      if (nextWsFiles.length > 0) {
+        const first = nextWsFiles[0];
+        setOpenTabIds((prev) => (prev.includes(first.blockId) ? prev : [first.blockId, ...prev]));
+        setActiveTabId(first.blockId);
+        return;
+      }
+    }
+
     // If current active tab no longer exists or is still initial scratchpad while workspace has code blocks
     const hasValidActive =
       activeTabId === SCRATCHPAD_ID ? false : filesById.has(activeTabId);
@@ -212,7 +241,7 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
         setActiveTabId(SCRATCHPAD_ID);
       }
     }
-  }, [isOpen, initialBlockId, activeWorkspaceId, indexedFiles, filesById]);
+  }, [isOpen, standalone, initialBlockId, activeWorkspaceId, indexedFiles, filesById, activeTabId]);
 
   // Prune any closed/deleted code blocks from openTabIds cleanly
   useEffect(() => {
@@ -244,13 +273,13 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
 
   // Keyboard shortcut Ctrl/Cmd + B to toggle Explorer, Escape to exit fullscreen/close
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen && !standalone) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setSidebarOpen((v) => !v);
       }
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !standalone) {
         if (isFullscreen) {
           setIsFullscreen(false);
         }
@@ -258,7 +287,7 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, isFullscreen]);
+  }, [isOpen, standalone, isFullscreen]);
 
   const activeFile = activeTabId !== SCRATCHPAD_ID ? filesById.get(activeTabId) || null : null;
 
@@ -397,48 +426,17 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
     [activeFile, onUpdateCodeBlock]
   );
 
-  if (typeof document === 'undefined') return null;
-
-  return createPortal(
-    <AnimatePresence>
-      {isOpen && (
-        <div
-          data-lenis-prevent
-          role="dialog"
-          aria-modal="true"
-          aria-label="Aether IDE — Live Code Workspace"
-          className={`fixed inset-0 z-[240] flex items-center justify-center ${
-            isFullscreen ? 'p-0' : 'p-2 sm:p-4 md:p-6'
-          }`}
-        >
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            onClick={onClose}
-            className="fixed inset-0 bg-black/65 backdrop-blur-md cursor-pointer"
-          />
-
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 10 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            onClick={(e) => e.stopPropagation()}
-            className={`relative z-10 flex flex-col overflow-hidden border shadow-2xl ${
-              isFullscreen
-                ? 'w-full h-[100dvh] rounded-none'
-                : 'w-full max-w-[1380px] h-[90dvh] max-h-[860px] rounded-2xl sm:rounded-3xl'
-            } ${
-              darkMode
-                ? 'bg-[#18181b]/95 border-white/15 text-slate-100'
-                : 'bg-[#f8fafc]/95 border-slate-300/90 text-slate-900'
-            }`}
-            style={{
-              backdropFilter: 'blur(26px)',
-            }}
-          >
+  const ideShell = (
+    <div
+      data-lenis-prevent
+      className={`relative flex-1 min-h-0 w-full h-full flex flex-col overflow-hidden ${
+        standalone
+          ? darkMode
+            ? 'bg-[#121318]/92 text-slate-100'
+            : 'bg-[#f8fafc]/95 text-slate-900'
+          : ''
+      }`}
+    >
             {/* VS Code Titlebar — Aether Liquid Glass Edition */}
             <div
               className={`h-11 shrink-0 px-3 sm:px-4 flex items-center justify-between gap-3 border-b ${
@@ -447,7 +445,22 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
                   : 'bg-slate-100/95 border-slate-200 text-slate-800'
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                {standalone && (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 ${
+                      darkMode
+                        ? 'bg-white/[0.05] border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+                        : 'bg-white border-slate-200 text-slate-700 hover:text-slate-950 hover:bg-slate-50'
+                    }`}
+                    title="Back to Library"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Library</span>
+                  </button>
+                )}
                 <div
                   className="w-7 h-7 rounded-lg flex items-center justify-center border shrink-0"
                   style={{
@@ -459,8 +472,8 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
                   <Code2 className="w-4 h-4" />
                 </div>
                 <div className="min-w-0 flex items-center gap-2">
-                  <span className="text-xs sm:text-sm font-bold tracking-tight whitespace-nowrap">
-                    Aether IDE
+                  <span className="text-xs sm:text-sm font-bold tracking-tight whitespace-nowrap truncate">
+                    {standalone && workspaceName ? workspaceName : 'Aether IDE'}
                   </span>
                   <span className={`hidden sm:inline text-xs ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>
                     /
@@ -475,16 +488,42 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
 
               <div className="flex items-center gap-2 shrink-0">
                 {activeFile ? (
-                  <div
-                    className={`hidden md:flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-lg border ${
-                      darkMode
-                        ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-300'
-                        : 'bg-emerald-50 border-emerald-300 text-emerald-700'
-                    }`}
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span className="whitespace-nowrap">Live Synced · Aether-Note</span>
-                  </div>
+                  <>
+                    <div
+                      className={`hidden md:flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-lg border ${
+                        darkMode
+                          ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-300'
+                          : 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                      }`}
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span className="whitespace-nowrap">Live Synced · Aether-Note</span>
+                    </div>
+                    {onJumpToCodeBlockNote &&
+                      workspaces.find((w) => w.id === activeFile.workspaceId)?.mode !== 'ide-only' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onJumpToCodeBlockNote(
+                            activeFile.workspaceId,
+                            activeFile.notebookId,
+                            activeFile.sectionId,
+                            activeFile.pageId,
+                            activeFile.blockId
+                          )
+                        }
+                        className={`hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                          darkMode
+                            ? 'bg-sky-500/12 border-sky-400/30 text-sky-300 hover:bg-sky-500/22'
+                            : 'bg-sky-50 border-sky-300 text-sky-700 hover:bg-sky-100'
+                        }`}
+                        title="Open the synced Aether-Note page containing this code block"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span className="whitespace-nowrap">View Note Block</span>
+                      </button>
+                    )}
+                  </>
                 ) : (
                   onCreateCodeBlock &&
                   workspaces.some((w) => (w.notebooks || []).length > 0) && (
@@ -511,31 +550,35 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
                   </span>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setIsFullscreen((f) => !f)}
-                  className={`p-1.5 rounded-lg transition cursor-pointer ${
-                    darkMode
-                      ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                  }`}
-                  title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen IDE'}
-                >
-                  {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-                </button>
+                {!standalone && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setIsFullscreen((f) => !f)}
+                      className={`p-1.5 rounded-lg transition cursor-pointer ${
+                        darkMode
+                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                      }`}
+                      title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen IDE'}
+                    >
+                      {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className={`p-1.5 rounded-lg transition cursor-pointer ${
-                    darkMode
-                      ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                  }`}
-                  aria-label="Close Aether IDE"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className={`p-1.5 rounded-lg transition cursor-pointer ${
+                        darkMode
+                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                      }`}
+                      aria-label="Close Aether IDE"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -907,6 +950,56 @@ export const AetherIdeModal: React.FC<AetherIdeModalProps> = ({
                 <span>{activeTheme.name}</span>
               </div>
             </div>
+    </div>
+  );
+
+  if (standalone) {
+    return ideShell;
+  }
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
+    <AnimatePresence>
+      {isOpen && (
+        <div
+          data-lenis-prevent
+          role="dialog"
+          aria-modal="true"
+          aria-label="Aether IDE — Live Code Workspace"
+          className={`fixed inset-0 z-[240] flex items-center justify-center ${
+            isFullscreen ? 'p-0' : 'p-2 sm:p-4 md:p-6'
+          }`}
+        >
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={onClose}
+            className="fixed inset-0 bg-black/65 backdrop-blur-md cursor-pointer"
+          />
+
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 10 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            onClick={(e) => e.stopPropagation()}
+            className={`relative z-10 flex flex-col overflow-hidden border shadow-2xl ${
+              isFullscreen
+                ? 'w-full h-[100dvh] rounded-none'
+                : 'w-full max-w-[1380px] h-[90dvh] max-h-[860px] rounded-2xl sm:rounded-3xl'
+            } ${
+              darkMode
+                ? 'bg-[#18181b]/95 border-white/15 text-slate-100'
+                : 'bg-[#f8fafc]/95 border-slate-300/90 text-slate-900'
+            }`}
+            style={{
+              backdropFilter: 'blur(26px)',
+            }}
+          >
+            {ideShell}
           </motion.div>
         </div>
       )}

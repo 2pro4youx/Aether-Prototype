@@ -44,7 +44,6 @@ import {
   Camera,
   Layers,
   Network,
-  Code2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -162,7 +161,6 @@ interface NotebookLMViewProps {
   hasGeminiApiKey?: boolean;
   onOpenSettings?: () => void;
   onSelectStudioSurface?: (surface: 'gemini' | 'notebooklm' | 'onenote') => void;
-  onOpenIde?: (blockId?: string) => void;
 }
 
 export interface ChatMessage {
@@ -647,7 +645,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   hasGeminiApiKey = true,
   onOpenSettings,
   onSelectStudioSurface,
-  onOpenIde,
 }) => {
   const [sourceArchivingDisabled] = useSourceArchivingDisabled();
   const initialWsMem = getWorkspaceViewMemory(workspaceId).notebookLM;
@@ -4676,47 +4673,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     </p>
                     <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                       Roadmap hierarchy
-                    </p>
-                  </div>
-                </button>
-
-                {/* Open IDE (Live Synced with Aether-Note Code Blocks) */}
-                <button
-                  type="button"
-                  title="Open Aether VS Code IDE with live sync to Aether-Note code blocks and integrated PTY terminal"
-                  onClick={() => {
-                    if (onOpenIde) {
-                      onOpenIde();
-                    } else if (typeof window !== 'undefined') {
-                      window.dispatchEvent(new CustomEvent('aether-open-ide'));
-                    }
-                  }}
-                  className="w-full p-2.5 rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-sky-400/50 flex flex-col items-start gap-1.5 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98]"
-                >
-                  <div className="w-full flex items-center justify-between gap-1.5">
-                    <div className="p-1.5 rounded-lg bg-sky-500/15 text-sky-400 group-hover:scale-105 transition-transform shrink-0">
-                      <Code2 className="w-3.5 h-3.5" />
-                    </div>
-                    <span
-                      className={`text-[8px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md border ${
-                        darkMode
-                          ? 'bg-sky-500/12 text-sky-300 border-sky-400/30'
-                          : 'bg-sky-50 text-sky-700 border-sky-300'
-                      }`}
-                    >
-                      Sync
-                    </span>
-                  </div>
-                  <div className="min-w-0 w-full">
-                    <p
-                      className={`font-bold text-[11.5px] leading-tight truncate ${
-                        darkMode ? 'text-slate-100 group-hover:text-sky-300' : 'text-slate-900 group-hover:text-sky-600'
-                      } transition-colors`}
-                    >
-                      Open IDE
-                    </p>
-                    <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                      VS Code &amp; PTY
                     </p>
                   </div>
                 </button>

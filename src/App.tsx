@@ -115,8 +115,28 @@ import {
   computeDefaultEndTime,
   WEEKDAY_ORDER,
 } from './utils/taskTimetableSync';
-import { setStoredTimetablePauseState } from './utils/scheduleStatus';
+import {
+  TIMETABLE_PAUSE_EVENT,
+  evaluateTimetableSlotStatus,
+  getStoredTimetablePauseState,
+  getWeekdayShort,
+  isTimetablePausedForDay,
+  parseTimeTokenToMinutes,
+  setStoredTimetablePauseState,
+  toLocalDateKey,
+} from './utils/scheduleStatus';
 import type { EclipseAppControlContext } from './utils/eclipseActions';
+import {
+  ECLIPSE_CLOCK_CHANGE_EVENT,
+  EclipseClockState,
+  dismissCompletedTimerInStorage,
+  dismissEclipseAlarmInStorage,
+  formatAlarmTimeLabel,
+  formatClockDurationShort,
+  loadEclipseClockState,
+  saveEclipseClockState,
+  snoozeEclipseAlarmInStorage,
+} from './utils/eclipseClock';
 import {
   ECLIPSE_REMINDERS_STORAGE_KEY,
   computeNextRecurringTriggerAt,
@@ -124,8 +144,16 @@ import {
   formatReminderCountdown,
   normalizeReminderList,
   parseReminderTimeExpression,
-  playReminderAlertChime,
 } from './utils/eclipseReminders';
+import {
+  NOTIFICATION_PREFS_CHANGE_EVENT,
+  dismissInAppNotificationByTag,
+  ensureNotificationPermissionOnUserIntent,
+  getNotificationPrefs,
+  sendSystemNotification,
+  startAlarmRingLoop,
+  stopAlarmRingLoop,
+} from './utils/systemNotifications';
 import { getCursorCss, getCursorGradient } from './utils/cursorUtils';
 import {
   INITIAL_TASKS,
@@ -150,6 +178,7 @@ import type {
   AppNotificationItem,
   NotificationScheduleFeed,
 } from './components/NotificationCenterPopover';
+import { AetherNotificationToastStack } from './components/AetherNotificationToastStack';
 import { WorkspaceSelectorBar } from './components/WorkspaceSelectorBar';
 import { ReleaseChangelogModal } from './components/ReleaseChangelogModal';
 import { MonthlyRecapModal } from './components/analytics/MonthlyRecapModal';
@@ -242,6 +271,7 @@ import {
 import {
   getWorkspaceViewMemory,
   patchWorkspaceViewMemory,
+  patchOneNoteViewMemory,
   removeWorkspaceViewMemory,
   getAllWorkspaceViewMemory,
   restoreWorkspaceViewMemory,
@@ -2285,6 +2315,7 @@ export default function App() {
             ? input.recurrence
             : 'none',
       };
+      void ensureNotificationPermissionOnUserIntent();
       setEclipseReminders((prev) => {
         const next = [newReminder, ...prev];
         eclipseRemindersRef.current = next;
@@ -2305,6 +2336,14 @@ export default function App() {
       id: string,
       patch: Partial<EclipseReminder> & { snoozeMinutes?: number }
     ) => {
+      if (
+        typeof patch.snoozeMinutes === 'number' ||
+        patch.status === 'completed' ||
+        patch.status === 'dismissed' ||
+        patch.status === 'scheduled'
+      ) {
+        dismissInAppNotificationByTag(`aether-reminder-${id}`);
+      }
       setEclipseReminders((prev) => {
         const next = prev.map((rem) => {
           if (rem.id !== id) return rem;
@@ -2353,6 +2392,7 @@ export default function App() {
   );
 
   const handleDeleteEclipseReminder = useCallback((id: string) => {
+    dismissInAppNotificationByTag(`aether-reminder-${id}`);
     setEclipseReminders((prev) => {
       const next = prev.filter((r) => r.id !== id);
       eclipseRemindersRef.current = next;
@@ -2380,19 +2420,33 @@ export default function App() {
         return next;
       });
 
-      playReminderAlertChime();
-
-      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-        for (const d of due.slice(0, 3)) {
-          try {
-            new Notification(`Eclipse Reminder: ${d.title}`, {
-              body: d.notes || `Scheduled for ${formatReminderClockTime(d.triggerAt, now)}`,
-              tag: `aether-reminder-${d.id}`,
-            });
-          } catch {
-            // ignore notification errors cleanly
-          }
-        }
+      for (const d of due.slice(0, 3)) {
+        void sendSystemNotification({
+          category: 'reminders',
+          title: `Reminder: ${d.title}`,
+          body: d.notes || `Scheduled for ${formatReminderClockTime(d.triggerAt, now)}`,
+          tag: `aether-reminder-${d.id}`,
+          dedupeKey: `rem-due:${d.id}:${d.triggerAt}`,
+          requireInteraction: true,
+          renotify: true,
+          badge: 'REMINDER DUE',
+          urgent: true,
+          sound: 'reminder',
+          autoDismissMs: 18_000,
+          primaryAction: {
+            label: 'Mark Done',
+            eventName: 'aether-reminder-complete',
+            detail: { reminderId: d.id },
+          },
+          secondaryAction: {
+            label: 'Snooze +10m',
+            eventName: 'aether-reminder-snooze',
+            detail: { reminderId: d.id, minutes: 10 },
+          },
+          onClickEvent: {
+            eventName: 'aether-open-eclipse-reminders',
+          },
+        });
       }
     };
 
@@ -2425,6 +2479,208 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [eclipseReminders]);
+
+  // Global Eclipse Clock state snapshot + background fallback scheduler + notification action handlers
+  const [eclipseClockSnapshot, setEclipseClockSnapshot] = useState<EclipseClockState>(() =>
+    loadEclipseClockState()
+  );
+
+  useEffect(() => {
+    const syncSnapshot = () => {
+      setEclipseClockSnapshot(loadEclipseClockState());
+    };
+    const onClockChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ state?: EclipseClockState }>).detail;
+      if (detail?.state) {
+        setEclipseClockSnapshot(detail.state);
+      } else {
+        syncSnapshot();
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'aether_eclipse_clock_v1' || e.key === null) syncSnapshot();
+    };
+    window.addEventListener(ECLIPSE_CLOCK_CHANGE_EVENT, onClockChanged);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(ECLIPSE_CLOCK_CHANGE_EVENT, onClockChanged);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  // Global custom event handlers from OS/In-App Notification action buttons
+  useEffect(() => {
+    const onDismissAlarm = (e: Event) => {
+      const alarmId = (e as CustomEvent<{ alarmId?: string }>).detail?.alarmId;
+      if (!alarmId) return;
+      stopAlarmRingLoop(alarmId);
+      dismissEclipseAlarmInStorage(alarmId, 'app-action');
+    };
+    const onSnoozeAlarm = (e: Event) => {
+      const detail = (e as CustomEvent<{ alarmId?: string; minutes?: number }>).detail;
+      if (!detail?.alarmId) return;
+      stopAlarmRingLoop(detail.alarmId);
+      snoozeEclipseAlarmInStorage(detail.alarmId, detail.minutes ?? 5, 'app-action');
+    };
+    const onDismissTimer = (e: Event) => {
+      const timerId = (e as CustomEvent<{ timerId?: string }>).detail?.timerId;
+      if (!timerId) return;
+      dismissInAppNotificationByTag(`aether-timer-${timerId}`);
+      dismissCompletedTimerInStorage(timerId, 'app-action');
+    };
+    const onCompleteReminder = (e: Event) => {
+      const reminderId = (e as CustomEvent<{ reminderId?: string }>).detail?.reminderId;
+      if (!reminderId) return;
+      dismissInAppNotificationByTag(`aether-reminder-${reminderId}`);
+      handleUpdateEclipseReminder(reminderId, { status: 'completed' });
+    };
+    const onSnoozeReminder = (e: Event) => {
+      const detail = (e as CustomEvent<{ reminderId?: string; minutes?: number }>).detail;
+      if (!detail?.reminderId) return;
+      dismissInAppNotificationByTag(`aether-reminder-${detail.reminderId}`);
+      handleUpdateEclipseReminder(detail.reminderId, { snoozeMinutes: detail.minutes ?? 10 });
+    };
+
+    window.addEventListener('aether-clock-dismiss-alarm', onDismissAlarm);
+    window.addEventListener('aether-clock-snooze-alarm', onSnoozeAlarm);
+    window.addEventListener('aether-clock-dismiss-timer', onDismissTimer);
+    window.addEventListener('aether-reminder-complete', onCompleteReminder);
+    window.addEventListener('aether-reminder-snooze', onSnoozeReminder);
+    return () => {
+      window.removeEventListener('aether-clock-dismiss-alarm', onDismissAlarm);
+      window.removeEventListener('aether-clock-snooze-alarm', onSnoozeAlarm);
+      window.removeEventListener('aether-clock-dismiss-timer', onDismissTimer);
+      window.removeEventListener('aether-reminder-complete', onCompleteReminder);
+      window.removeEventListener('aether-reminder-snooze', onSnoozeReminder);
+    };
+  }, [handleUpdateEclipseReminder]);
+
+  // Fallback Timer & Alarm background watcher (covers when FloatingGeminiChat is unmounted or tab wakes up)
+  useEffect(() => {
+    const checkClockFallback = () => {
+      const now = Date.now();
+      const cur = loadEclipseClockState();
+      let mutated = false;
+
+      const updatedTimers = cur.timers.map((t) => {
+        if (t.status !== 'running' || t.endsAt === null) return t;
+        // Wait 1200ms past deadline so mounted FloatingGeminiChat handles immediate tick first without racing
+        if (t.endsAt + 1200 <= now) {
+          mutated = true;
+          void sendSystemNotification({
+            category: 'timers',
+            title: `Timer Complete: ${t.label}`,
+            body: `${formatClockDurationShort(t.totalMs)} countdown finished.`,
+            tag: `aether-timer-${t.id}`,
+            dedupeKey: `timer-done:${t.id}:${t.startedAt ?? t.createdAt}`,
+            requireInteraction: true,
+            renotify: true,
+            badge: 'TIMER DONE',
+            sound: 'timer',
+            autoDismissMs: 14_000,
+            primaryAction: {
+              label: 'Clear Timer',
+              eventName: 'aether-clock-dismiss-timer',
+              detail: { timerId: t.id },
+            },
+            onClickEvent: {
+              eventName: 'aether-open-eclipse-clock',
+              detail: { subView: 'timer' },
+            },
+          });
+          return {
+            ...t,
+            status: 'completed' as const,
+            remainingMs: 0,
+            completedAt: now,
+          };
+        }
+        return t;
+      });
+
+      const updatedAlarms = cur.alarms.map((a) => {
+        if (!a.enabled || a.status !== 'scheduled' || a.nextTriggerAt === null) return a;
+        if (a.nextTriggerAt + 1200 <= now) {
+          mutated = true;
+          startAlarmRingLoop(a.id);
+          const alarmTimeLabel = formatAlarmTimeLabel(
+            a.hour,
+            a.minute,
+            cur.preferences?.hourFormat || '12'
+          );
+          void sendSystemNotification({
+            category: 'alarms',
+            title: `Alarm: ${a.label}`,
+            body: `Set for ${alarmTimeLabel} · Ringing now`,
+            tag: `aether-alarm-${a.id}`,
+            dedupeKey: `alarm-ring:${a.id}:${a.nextTriggerAt}`,
+            requireInteraction: true,
+            renotify: true,
+            badge: 'ALARM',
+            urgent: true,
+            persistent: true,
+            sound: 'none',
+            primaryAction: {
+              label: 'Stop Alarm',
+              eventName: 'aether-clock-dismiss-alarm',
+              detail: { alarmId: a.id },
+            },
+            secondaryAction: {
+              label: 'Snooze 5m',
+              eventName: 'aether-clock-snooze-alarm',
+              detail: { alarmId: a.id, minutes: 5 },
+            },
+            onClickEvent: {
+              eventName: 'aether-open-eclipse-clock',
+              detail: { subView: 'alarm' },
+            },
+          });
+          return {
+            ...a,
+            status: 'triggered' as const,
+            triggeredAt: now,
+          };
+        }
+        return a;
+      });
+
+      if (mutated) {
+        saveEclipseClockState(
+          { ...cur, timers: updatedTimers, alarms: updatedAlarms },
+          { source: 'app-scheduler' }
+        );
+      }
+    };
+
+    const upcomingTimestamps = [
+      ...eclipseClockSnapshot.timers
+        .filter((t) => t.status === 'running' && t.endsAt !== null)
+        .map((t) => t.endsAt as number),
+      ...eclipseClockSnapshot.alarms
+        .filter((a) => a.enabled && a.status === 'scheduled' && a.nextTriggerAt !== null)
+        .map((a) => a.nextTriggerAt as number),
+    ];
+
+    checkClockFallback();
+
+    let exactTimer: number | undefined;
+    if (upcomingTimestamps.length > 0) {
+      const nextAt = Math.min(...upcomingTimestamps);
+      const delay = Math.max(200, Math.min(2_147_483_647, nextAt - Date.now() + 1400));
+      exactTimer = window.setTimeout(checkClockFallback, delay);
+    }
+
+    const fallbackInterval = window.setInterval(checkClockFallback, 10_000);
+    const onVisibility = () => {
+      if (!document.hidden) checkClockFallback();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (exactTimer !== undefined) window.clearTimeout(exactTimer);
+      window.clearInterval(fallbackInterval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [eclipseClockSnapshot]);
 
   // Reactive Gemini API key tracker so Settings or Onboarding key updates sync to cloud preferences immediately
   const [syncedGeminiKey, setSyncedGeminiKey] = useState<string>(() => getActiveGeminiApiKey());
@@ -6894,6 +7150,7 @@ export default function App() {
       const ctx =
         wasNotOpenInStudio &&
         targetWs?.mode !== 'onenote-only' &&
+        targetWs?.mode !== 'ide-only' &&
         (rawCtx === 'onenote' || rawCtx === 'gemini')
           ? 'notebooklm'
           : rawCtx;
@@ -6910,6 +7167,7 @@ export default function App() {
         outgoingWs &&
         !outgoingWs.isClosed &&
         outgoingWs.mode !== 'onenote-only' &&
+        outgoingWs.mode !== 'ide-only' &&
         activeTabRef.current === 'notebooklm'
       ) {
         const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
@@ -6923,7 +7181,8 @@ export default function App() {
         hasValidWorkspaceId &&
         log.workspaceId &&
         wasNotOpenInStudio &&
-        targetWs?.mode !== 'onenote-only'
+        targetWs?.mode !== 'onenote-only' &&
+        targetWs?.mode !== 'ide-only'
       ) {
         patchWorkspaceViewMemory(log.workspaceId, { activeSurface: 'notebooklm' });
       }
@@ -6947,7 +7206,7 @@ export default function App() {
 
           if (ctx === 'onenote') {
             setIsGeminiWorkspaceOpen(false);
-            if (targetWs?.mode === 'onenote-only') {
+            if (targetWs?.mode === 'onenote-only' || targetWs?.mode === 'ide-only') {
               setIsOneNoteOpen(false);
               setActiveTab('notebooklm');
             } else {
@@ -7683,7 +7942,7 @@ export default function App() {
   const handleCloseWorkspace = useCallback((workspaceId: string) => {
     const currentList = workspacesRef.current;
     const closingWs = currentList.find((w) => w.id === workspaceId);
-    if (closingWs?.mode !== 'onenote-only') {
+    if (closingWs?.mode !== 'onenote-only' && closingWs?.mode !== 'ide-only') {
       patchWorkspaceViewMemory(workspaceId, { activeSurface: 'notebooklm' });
     }
 
@@ -7904,6 +8163,7 @@ export default function App() {
       outgoingWs &&
       !outgoingWs.isClosed &&
       outgoingWs.mode !== 'onenote-only' &&
+      outgoingWs.mode !== 'ide-only' &&
       activeTabRef.current === 'notebooklm'
     ) {
       const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
@@ -7921,11 +8181,13 @@ export default function App() {
     const savedSurface: 'notebooklm' | 'onenote' | 'gemini' =
       targetWs?.mode === 'onenote-only'
         ? 'onenote'
+        : targetWs?.mode === 'ide-only'
+        ? 'notebooklm'
         : wasNotOpenInStudio
         ? 'notebooklm'
         : getWorkspaceViewMemory(workspaceId).activeSurface || 'notebooklm';
 
-    if (wasNotOpenInStudio && targetWs?.mode !== 'onenote-only') {
+    if (wasNotOpenInStudio && targetWs?.mode !== 'onenote-only' && targetWs?.mode !== 'ide-only') {
       patchWorkspaceViewMemory(workspaceId, { activeSurface: 'notebooklm' });
     }
     scheduleWorkspaceViewMemoryFlush();
@@ -7958,7 +8220,7 @@ export default function App() {
         setActiveTab('notebooklm');
         setIsWorkspaceSelectorOpen(false);
 
-        if (targetWs?.mode === 'onenote-only') {
+        if (targetWs?.mode === 'onenote-only' || targetWs?.mode === 'ide-only') {
           setIsOneNoteOpen(false);
           setIsGeminiWorkspaceOpen(false);
         } else {
@@ -7997,22 +8259,43 @@ export default function App() {
       targetFolder = 'Assorted Workspaces',
       customName?: string,
       customDesc?: string,
-      mode: 'full' | 'onenote-only' = 'full'
+      mode: 'full' | 'onenote-only' | 'ide-only' = 'full'
     ) => {
-      const newId = `ws-${Date.now()}`;
+      const nowTs = Date.now();
+      const newId = `ws-${nowTs}`;
       const count = workspaces.length + 1;
       const isOneNoteOnly = mode === 'onenote-only';
+      const isIdeOnly = mode === 'ide-only';
       const isStarredTarget = targetFolder === 'Starred';
       const resolvedFolder = isStarredTarget ? 'Assorted Workspaces' : targetFolder;
+      const resolvedName =
+        customName ||
+        (isOneNoteOnly
+          ? `Aether-Note Notebook ${count}`
+          : isIdeOnly
+          ? `Aether IDE ${count}`
+          : `Assorted Workspace ${count}`);
+      const starterBlocks: Workspace['notebooks'][number]['sections'][number]['pages'][number]['blocks'] = isIdeOnly
+        ? [
+            {
+              id: `b-ide-${nowTs}`,
+              type: 'code' as const,
+              language: 'python',
+              content: `# ${resolvedName}\n# Edits here sync live with Aether-Note code blocks across your workspace.\n\ndef main():\n    print("Hello from ${resolvedName}!")\n\nif __name__ == "__main__":\n    main()\n`,
+            },
+          ]
+        : [
+            { id: `b-${nowTs}`, type: 'paragraph', content: '' },
+          ];
       const newWs: Workspace = {
         id: newId,
-        name:
-          customName ||
-          (isOneNoteOnly ? `Aether-Note Notebook ${count}` : `Assorted Workspace ${count}`),
+        name: resolvedName,
         description:
           customDesc ||
           (isOneNoteOnly
             ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
+            : isIdeOnly
+            ? 'Standalone Aether Liquid Glass VS Code workspace with integrated PTY terminal and live note code sync.'
             : 'Synchronized workspace with exclusive Aether Studio sources, Aether-Note canvas, and Gemini AI.'),
         folder: resolvedFolder,
         mode,
@@ -8021,28 +8304,28 @@ export default function App() {
         updatedAt: 'Just now',
         lastOpenedAt: 'Just now',
         isClosed: false,
-        color: activePalette.primary,
+        color: isIdeOnly ? '#38bdf8' : activePalette.primary,
         sources: [],
         notebooks: [
           {
-            id: `nb-${Date.now()}`,
-            title: `Notebook 1`,
+            id: `nb-${nowTs}`,
+            title: isIdeOnly ? 'IDE Synced Files' : 'Notebook 1',
             description: isOneNoteOnly
               ? 'Standalone multi-tab notebook'
+              : isIdeOnly
+              ? 'Live code blocks synced with Aether IDE'
               : 'Dedicated notebook for this workspace',
             sections: [
               {
-                id: `sec-${Date.now()}`,
-                title: '01. Notes',
-                color: activePalette.primary,
+                id: `sec-${nowTs}`,
+                title: isIdeOnly ? '01. Workspace' : '01. Notes',
+                color: isIdeOnly ? '#38bdf8' : activePalette.primary,
                 pages: [
                   {
-                    id: `p-${Date.now()}`,
-                    title: 'Untitled Page',
+                    id: `p-${nowTs}`,
+                    title: isIdeOnly ? 'main' : 'Untitled Page',
                     updatedAt: 'Just now',
-                    blocks: [
-                      { id: `b-${Date.now()}`, type: 'paragraph', content: '' },
-                    ],
+                    blocks: starterBlocks,
                   },
                 ],
               },
@@ -8061,6 +8344,7 @@ export default function App() {
         outgoingWs &&
         !outgoingWs.isClosed &&
         outgoingWs.mode !== 'onenote-only' &&
+        outgoingWs.mode !== 'ide-only' &&
         activeTabRef.current === 'notebooklm'
       ) {
         const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
@@ -8070,7 +8354,7 @@ export default function App() {
           : 'notebooklm';
         patchWorkspaceViewMemory(outgoingId, { activeSurface: outgoingSurface });
       }
-      if (!isOneNoteOnly) {
+      if (!isOneNoteOnly && !isIdeOnly) {
         patchWorkspaceViewMemory(newId, { activeSurface: 'notebooklm' });
       }
       scheduleWorkspaceViewMemoryFlush();
@@ -8708,6 +8992,54 @@ export default function App() {
     [markWorkspaceDirty]
   );
 
+  const handleJumpToCodeBlockNote = useCallback(
+    (
+      workspaceId: string,
+      notebookId: string,
+      sectionId: string,
+      pageId: string,
+      _blockId: string
+    ) => {
+      const targetWs = workspacesRef.current.find((w) => w.id === workspaceId);
+      if (!targetWs || targetWs.mode === 'ide-only') return;
+
+      setIdeModalState((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+      patchOneNoteViewMemory(workspaceId, {
+        selectedNotebookId: notebookId,
+        selectedSectionId: sectionId,
+        selectedPageId: pageId,
+      });
+      if (targetWs.mode !== 'onenote-only') {
+        patchWorkspaceViewMemory(workspaceId, { activeSurface: 'onenote' });
+      }
+      scheduleWorkspaceViewMemoryFlush();
+
+      setSurfaceTransitionMode('frost');
+      scheduleWindowBlurCommit(
+        () => {
+          if (targetWs.isClosed) {
+            setWorkspaces((prev) =>
+              prev.map((w) =>
+                w.id === workspaceId ? { ...w, isClosed: false, lastOpenedAt: 'Just now' } : w
+              )
+            );
+          }
+          setActiveWorkspaceId(workspaceId);
+          setActiveTab('notebooklm');
+          setIsGeminiWorkspaceOpen(false);
+          setIsOneNoteOpen(targetWs.mode !== 'onenote-only');
+        },
+        {
+          mode: 'full',
+          nextTab: 'notebooklm',
+          nextStudioSurface: 'onenote',
+          timingPreset: 'workspace-open',
+        }
+      );
+    },
+    [scheduleWindowBlurCommit]
+  );
+
   // Creation Studio router
   const handleCreateNewItem = useCallback(
     (
@@ -8718,7 +9050,9 @@ export default function App() {
         details?.targetFolder || createModalTargetFolder || 'Assorted Workspaces';
       const cleanName = details?.name?.trim() || undefined;
       const cleanDesc = details?.description?.trim() || undefined;
-      if (type === 'ide' || type === 'note') {
+      if (type === 'ide') {
+        handleCreateNewWorkspace(targetFolder, cleanName, cleanDesc, 'ide-only');
+      } else if (type === 'note') {
         handleOpenIde(null);
       } else if (type === 'onenote') {
         handleCreateNewWorkspace(targetFolder, cleanName, cleanDesc, 'onenote-only');
@@ -9812,6 +10146,8 @@ export default function App() {
       const currentSurface: 'gemini' | 'notebooklm' | 'onenote' =
         activeWs?.mode === 'onenote-only'
           ? 'onenote'
+          : activeWs?.mode === 'ide-only'
+          ? 'notebooklm'
           : isGeminiOpenRef.current
           ? 'gemini'
           : isOneNoteOpenRef.current
@@ -9839,6 +10175,11 @@ export default function App() {
             patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'onenote' });
             return;
           }
+          if (activeWs?.mode === 'ide-only') {
+            setIsOneNoteOpen(false);
+            setIsGeminiWorkspaceOpen(false);
+            return;
+          }
           if (surface === 'gemini') {
             setIsOneNoteOpen(false);
             setIsGeminiWorkspaceOpen(true);
@@ -9854,7 +10195,12 @@ export default function App() {
         {
           mode: 'full',
           nextTab: 'notebooklm',
-          nextStudioSurface: activeWs?.mode === 'onenote-only' ? 'onenote' : surface,
+          nextStudioSurface:
+            activeWs?.mode === 'onenote-only'
+              ? 'onenote'
+              : activeWs?.mode === 'ide-only'
+              ? 'notebooklm'
+              : surface,
         }
       );
     },
@@ -10091,13 +10437,15 @@ export default function App() {
       const resumeSurface =
         targetWs?.mode === 'onenote-only'
           ? 'onenote'
+          : targetWs?.mode === 'ide-only'
+          ? 'notebooklm'
           : target.surface || getWorkspaceViewMemory(target.workspaceId).activeSurface || 'notebooklm';
       scheduleWindowBlurCommit(
         () => {
           isApplyingNavBackRef.current = true;
           setActiveWorkspaceId(target!.workspaceId);
           setActiveTab('notebooklm');
-          if (targetWs?.mode === 'onenote-only') {
+          if (targetWs?.mode === 'onenote-only' || targetWs?.mode === 'ide-only') {
             setIsOneNoteOpen(false);
             setIsGeminiWorkspaceOpen(false);
           } else {
@@ -10240,7 +10588,8 @@ export default function App() {
         tab !== 'notebooklm' &&
         activeWs &&
         !activeWs.isClosed &&
-        activeWs.mode !== 'onenote-only'
+        activeWs.mode !== 'onenote-only' &&
+        activeWs.mode !== 'ide-only'
       ) {
         const leavingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
           ? 'onenote'
@@ -10254,6 +10603,8 @@ export default function App() {
         tab === 'notebooklm' && activeWs
           ? activeWs.mode === 'onenote-only'
             ? 'onenote'
+            : activeWs.mode === 'ide-only'
+            ? 'notebooklm'
             : activeWs.isClosed
             ? 'notebooklm'
             : getWorkspaceViewMemory(activeWs.id).activeSurface || 'notebooklm'
@@ -10278,7 +10629,7 @@ export default function App() {
           }
           setActiveTab(tab);
           if (tab === 'notebooklm') {
-            if (activeWs?.mode === 'onenote-only') {
+            if (activeWs?.mode === 'onenote-only' || activeWs?.mode === 'ide-only') {
               setIsOneNoteOpen(false);
               setIsGeminiWorkspaceOpen(false);
             } else {
@@ -10335,7 +10686,7 @@ export default function App() {
     setSurfaceTransitionMode('frost');
     scheduleWindowBlurCommit(
       () => {
-        if (activeWorkspace?.mode === 'onenote-only') {
+        if (activeWorkspace?.mode === 'onenote-only' || activeWorkspace?.mode === 'ide-only') {
           setIsOneNoteOpen(false);
           setIsGeminiWorkspaceOpen(false);
           setActiveTab('notebooklm');
@@ -10408,6 +10759,7 @@ export default function App() {
         outgoingWs &&
         !outgoingWs.isClosed &&
         outgoingWs.mode !== 'onenote-only' &&
+        outgoingWs.mode !== 'ide-only' &&
         activeTabRef.current === 'notebooklm'
       ) {
         const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
@@ -10422,6 +10774,8 @@ export default function App() {
       const nextSurface: 'notebooklm' | 'onenote' | 'gemini' =
         targetWs?.mode === 'onenote-only'
           ? 'onenote'
+          : targetWs?.mode === 'ide-only'
+          ? 'notebooklm'
           : target.studioSurface || getWorkspaceViewMemory(targetWsId).activeSurface || 'notebooklm';
 
       patchWorkspaceViewMemory(targetWsId, { activeSurface: nextSurface });
@@ -10447,7 +10801,7 @@ export default function App() {
           setActiveTab('notebooklm');
           setIsWorkspaceSelectorOpen(false);
 
-          if (targetWs?.mode === 'onenote-only') {
+          if (targetWs?.mode === 'onenote-only' || targetWs?.mode === 'ide-only') {
             setIsOneNoteOpen(false);
             setIsGeminiWorkspaceOpen(false);
           } else {
@@ -10691,7 +11045,10 @@ export default function App() {
   }, [scheduleWindowBlurCommit]);
 
   const handleHoldEscExitWorkspace = useCallback(() => {
-    if (activeWorkspaceRef.current?.mode === 'onenote-only') {
+    if (
+      activeWorkspaceRef.current?.mode === 'onenote-only' ||
+      activeWorkspaceRef.current?.mode === 'ide-only'
+    ) {
       handleBackToLibraryFromOneNote();
     } else {
       handleSlideExitWorkspace();
@@ -12075,8 +12432,8 @@ export default function App() {
               typeof p.description === 'string' && p.description.trim()
                 ? p.description.trim()
                 : undefined;
-            const mode: 'full' | 'onenote-only' =
-              p.mode === 'onenote-only' ? 'onenote-only' : 'full';
+            const mode: 'full' | 'onenote-only' | 'ide-only' =
+              p.mode === 'onenote-only' ? 'onenote-only' : p.mode === 'ide-only' ? 'ide-only' : 'full';
             if (
               targetFolder !== 'Assorted Workspaces' &&
               targetFolder !== 'Starred' &&
@@ -12087,7 +12444,8 @@ export default function App() {
             if (p.openNow === true) {
               handleCreateNewWorkspace(targetFolder, wsName, wsDesc, mode);
             } else {
-              const newId = `ws-${Date.now()}`;
+              const nowTs = Date.now();
+              const newId = `ws-${nowTs}`;
               const newWs: Workspace = {
                 id: newId,
                 name: wsName,
@@ -12095,6 +12453,8 @@ export default function App() {
                   wsDesc ||
                   (mode === 'onenote-only'
                     ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
+                    : mode === 'ide-only'
+                    ? 'Standalone Aether Liquid Glass VS Code workspace with integrated PTY terminal and live note code sync.'
                     : 'Synchronized workspace with exclusive Aether Studio sources, Aether-Note canvas, and Gemini AI.'),
                 folder: targetFolder === 'Starred' ? 'Assorted Workspaces' : targetFolder,
                 mode,
@@ -12103,24 +12463,37 @@ export default function App() {
                 updatedAt: 'Just now',
                 lastOpenedAt: 'Just now',
                 isClosed: false,
-                color: activePalette.primary,
+                color: mode === 'ide-only' ? '#38bdf8' : activePalette.primary,
                 sources: [],
                 notebooks: [
                   {
-                    id: `nb-${Date.now()}`,
-                    title: 'Notebook 1',
-                    description: 'Dedicated notebook for this workspace',
+                    id: `nb-${nowTs}`,
+                    title: mode === 'ide-only' ? 'IDE Synced Files' : 'Notebook 1',
+                    description:
+                      mode === 'ide-only'
+                        ? 'Live code blocks synced with Aether IDE'
+                        : 'Dedicated notebook for this workspace',
                     sections: [
                       {
-                        id: `sec-${Date.now()}`,
-                        title: '01. Notes',
-                        color: activePalette.primary,
+                        id: `sec-${nowTs}`,
+                        title: mode === 'ide-only' ? '01. Workspace' : '01. Notes',
+                        color: mode === 'ide-only' ? '#38bdf8' : activePalette.primary,
                         pages: [
                           {
-                            id: `p-${Date.now()}`,
-                            title: 'Untitled Page',
+                            id: `p-${nowTs}`,
+                            title: mode === 'ide-only' ? 'main' : 'Untitled Page',
                             updatedAt: 'Just now',
-                            blocks: [{ id: `b-${Date.now()}`, type: 'paragraph', content: '' }],
+                            blocks:
+                              mode === 'ide-only'
+                                ? [
+                                    {
+                                      id: `b-ide-${nowTs}`,
+                                      type: 'code' as const,
+                                      language: 'python',
+                                      content: `# ${wsName}\n\ndef main():\n    print("Hello from ${wsName}!")\n\nif __name__ == "__main__":\n    main()\n`,
+                                    },
+                                  ]
+                                : [{ id: `b-${nowTs}`, type: 'paragraph', content: '' }],
                           },
                         ],
                       },
@@ -13198,10 +13571,68 @@ export default function App() {
     ]
   );
 
-  // General alerts (Eclipse Timed Reminders + Last-5-days Monthly Recap + Encrypted .aet + Low-End Mode + Nightcore Mouse + archived notebook source notices)
+  // General alerts (Ringing Alarms + Completed Timers + Eclipse Timed Reminders + Monthly Recap + Encrypted .aet + Low-End Mode + Nightcore Mouse + archived notebook source notices)
   const headerNotifications = useMemo<AppNotificationItem[]>(() => {
     const items: AppNotificationItem[] = [];
     const now = new Date();
+    const hourFmt = eclipseClockSnapshot.preferences?.hourFormat || '12';
+
+    const triggeredAlarms = eclipseClockSnapshot.alarms.filter((a) => a.status === 'triggered');
+    for (const al of triggeredAlarms) {
+      const timeLabel = formatAlarmTimeLabel(al.hour, al.minute, hourFmt);
+      items.push({
+        id: `eclipse-alarm-ring:${al.id}:${al.triggeredAt || al.hour}:${al.minute}`,
+        tab: 'general',
+        kind: 'alarm',
+        badge: 'ALARM RINGING',
+        title: al.label,
+        subtitle: `Set for ${timeLabel} · Alarm is ringing`,
+        timeLabel: 'Now',
+        urgent: true,
+        isLive: true,
+        highlightMode: 'highlighted',
+        ctaLabel: 'Stop Alarm',
+        onCtaClick: () => {
+          stopAlarmRingLoop(al.id);
+          dismissEclipseAlarmInStorage(al.id, 'notif-center');
+        },
+        secondaryCtaLabel: 'Snooze 5m',
+        onSecondaryCtaClick: () => {
+          stopAlarmRingLoop(al.id);
+          snoozeEclipseAlarmInStorage(al.id, 5, 'notif-center');
+        },
+        onAction: () => {
+          window.dispatchEvent(
+            new CustomEvent('aether-open-eclipse-clock', { detail: { subView: 'alarm' } })
+          );
+        },
+      });
+    }
+
+    const completedTimers = eclipseClockSnapshot.timers.filter((t) => t.status === 'completed');
+    for (const tm of completedTimers) {
+      items.push({
+        id: `eclipse-timer-done:${tm.id}:${tm.completedAt || tm.createdAt}`,
+        tab: 'general',
+        kind: 'timer',
+        badge: 'TIMER DONE',
+        title: `${tm.label} Timer Complete`,
+        subtitle: `${formatClockDurationShort(tm.totalMs)} countdown finished`,
+        timeLabel: 'Done',
+        isLive: true,
+        highlightMode: 'highlighted',
+        ctaLabel: 'Clear Timer',
+        onCtaClick: () => {
+          dismissInAppNotificationByTag(`aether-timer-${tm.id}`);
+          dismissCompletedTimerInStorage(tm.id, 'notif-center');
+        },
+        onAction: () => {
+          window.dispatchEvent(
+            new CustomEvent('aether-open-eclipse-clock', { detail: { subView: 'timer' } })
+          );
+        },
+      });
+    }
 
     const activeReminders = [...eclipseReminders]
       .filter((r) => r.status === 'triggered' || r.status === 'scheduled')
@@ -13331,6 +13762,7 @@ export default function App() {
 
     return items;
   }, [
+    eclipseClockSnapshot,
     eclipseReminders,
     handleUpdateEclipseReminder,
     recapDayKey,
@@ -13531,6 +13963,242 @@ export default function App() {
     handleJumpToAnalytics,
   ]);
 
+  // Listen to notification action buttons for tasks and timetable jumps
+  useEffect(() => {
+    const onCompleteTask = (e: Event) => {
+      const taskId = (e as CustomEvent<{ taskId?: string }>).detail?.taskId;
+      if (!taskId) return;
+      const target = notificationScheduleFeed.tasks.find((t) => t.id === taskId);
+      if (target && !target.completed) {
+        handleToggleAnyTask(taskId);
+      }
+      dismissInAppNotificationByTag(`aether-task-${taskId}`);
+    };
+    const onOpenTimetable = () => {
+      handleJumpToDashboard();
+    };
+    window.addEventListener('aether-task-complete', onCompleteTask);
+    window.addEventListener('aether-open-dashboard-timetable', onOpenTimetable);
+    return () => {
+      window.removeEventListener('aether-task-complete', onCompleteTask);
+      window.removeEventListener('aether-open-dashboard-timetable', onOpenTimetable);
+    };
+  }, [notificationScheduleFeed.tasks, handleToggleAnyTask, handleJumpToDashboard]);
+
+  // Precision scheduler for Timetable Tasks & timed Task deadlines (respects paused days & completed tasks)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    const checkTimetableTaskReminders = (): number | null => {
+      const prefs = getNotificationPrefs();
+      if (!prefs.enabled || !prefs.timetableTasks) return null;
+
+      const now = new Date();
+      const nowMs = now.getTime();
+      const todayKey = toLocalDateKey(now);
+      const todayWeekday = getWeekdayShort(now);
+      const nowMinExact = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+      const pauseState = getStoredTimetablePauseState();
+      const isPausedToday = isTimetablePausedForDay(pauseState, todayKey, todayWeekday, now);
+
+      const tasksById = new Map(notificationScheduleFeed.tasks.map((t) => [t.id, t]));
+      const coveredTaskIdsToday = new Set<string>();
+      const upcomingDelaysMs: number[] = [];
+
+      if (!isPausedToday) {
+        for (const slot of notificationScheduleFeed.timetableSlots) {
+          if (slot.day !== todayWeekday) continue;
+          if (slot.linkedTaskId) {
+            coveredTaskIdsToday.add(slot.linkedTaskId);
+            const linkedTask = tasksById.get(slot.linkedTaskId);
+            if (
+              linkedTask &&
+              (linkedTask.completed ||
+                (linkedTask.repeatDays?.length && linkedTask.lastCompletedDateKey === todayKey))
+            ) {
+              continue;
+            }
+          }
+
+          const ev = evaluateTimetableSlotStatus(slot, now);
+          if (ev.status === 'elapsed') continue;
+          const startMin = ev.startMin ?? parseTimeTokenToMinutes(slot.startTime);
+          if (startMin === null) continue;
+
+          const minsUntilStart = startMin - nowMinExact;
+          const kindLabel = slot.kind === 'Task' ? 'Timetable Task' : slot.kind || 'Class';
+          const roomSuffix = slot.room ? ` · ${slot.room}` : '';
+          const timeWindow = slot.endTime ? `${slot.startTime}–${slot.endTime}` : slot.startTime;
+
+          if (minsUntilStart <= 0 && minsUntilStart >= -2.5) {
+            void sendSystemNotification({
+              category: 'timetableTasks',
+              dedupeKey: `tt-start:${todayKey}:${slot.id}:${slot.startTime}`,
+              tag: `aether-tt-${slot.id}`,
+              title: `Starting Now: ${slot.subject}`,
+              body: `${kindLabel} (${timeWindow})${roomSuffix}`,
+              badge: 'TIMETABLE NOW',
+              urgent: true,
+              sound: 'timetable',
+              autoDismissMs: 12_000,
+              primaryAction: slot.linkedTaskId
+                ? {
+                    label: 'Mark Done',
+                    eventName: 'aether-task-complete',
+                    detail: { taskId: slot.linkedTaskId },
+                  }
+                : {
+                    label: 'Open Timetable',
+                    eventName: 'aether-open-dashboard-timetable',
+                  },
+              onClickEvent: { eventName: 'aether-open-dashboard-timetable' },
+            });
+          } else if (
+            prefs.timetableLeadMinutes > 0 &&
+            minsUntilStart > 0 &&
+            minsUntilStart <= prefs.timetableLeadMinutes
+          ) {
+            const minsRounded = Math.max(1, Math.ceil(minsUntilStart));
+            void sendSystemNotification({
+              category: 'timetableTasks',
+              dedupeKey: `tt-soon:${todayKey}:${slot.id}:${slot.startTime}`,
+              tag: `aether-tt-${slot.id}`,
+              title: `${kindLabel} in ${minsRounded}m: ${slot.subject}`,
+              body: `Starts at ${slot.startTime}${roomSuffix}`,
+              badge: 'TIMETABLE',
+              sound: 'timetable',
+              autoDismissMs: 11_000,
+              primaryAction: slot.linkedTaskId
+                ? {
+                    label: 'Mark Done',
+                    eventName: 'aether-task-complete',
+                    detail: { taskId: slot.linkedTaskId },
+                  }
+                : {
+                    label: 'Open Timetable',
+                    eventName: 'aether-open-dashboard-timetable',
+                  },
+              onClickEvent: { eventName: 'aether-open-dashboard-timetable' },
+            });
+          }
+
+          if (minsUntilStart > 0) {
+            const leadDelta = minsUntilStart - prefs.timetableLeadMinutes;
+            if (prefs.timetableLeadMinutes > 0 && leadDelta > 0) {
+              upcomingDelaysMs.push(leadDelta * 60_000 + 250);
+            }
+            upcomingDelaysMs.push(minsUntilStart * 60_000 + 250);
+          }
+        }
+      }
+
+      // Timed tasks with an explicit dueAt timestamp (not already covered by today's timetable slot)
+      for (const task of notificationScheduleFeed.tasks) {
+        if (
+          task.completed ||
+          (task.repeatDays?.length && task.lastCompletedDateKey === todayKey) ||
+          !task.dueAt ||
+          coveredTaskIdsToday.has(task.id)
+        ) {
+          continue;
+        }
+        const dueMs = Date.parse(task.dueAt);
+        if (!Number.isFinite(dueMs)) continue;
+        const minsUntilDue = (dueMs - nowMs) / 60_000;
+        const dueClock = new Date(dueMs).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+
+        if (minsUntilDue <= 0 && minsUntilDue >= -3) {
+          void sendSystemNotification({
+            category: 'timetableTasks',
+            dedupeKey: `task-due-now:${todayKey}:${task.id}:${task.dueAt}`,
+            tag: `aether-task-${task.id}`,
+            title: `Task Due Now: ${task.title}`,
+            body: `${task.category || 'Task'} · Due at ${dueClock}`,
+            badge: 'TASK DUE',
+            urgent: true,
+            sound: 'timetable',
+            autoDismissMs: 12_000,
+            primaryAction: {
+              label: 'Mark Done',
+              eventName: 'aether-task-complete',
+              detail: { taskId: task.id },
+            },
+            onClickEvent: { eventName: 'aether-open-dashboard-timetable' },
+          });
+        } else if (
+          prefs.timetableLeadMinutes > 0 &&
+          minsUntilDue > 0 &&
+          minsUntilDue <= prefs.timetableLeadMinutes
+        ) {
+          const minsRounded = Math.max(1, Math.ceil(minsUntilDue));
+          void sendSystemNotification({
+            category: 'timetableTasks',
+            dedupeKey: `task-due-soon:${todayKey}:${task.id}:${task.dueAt}`,
+            tag: `aether-task-${task.id}`,
+            title: `Task in ${minsRounded}m: ${task.title}`,
+            body: `${task.category || 'Task'} · Due at ${dueClock}`,
+            badge: 'TASK SOON',
+            sound: 'timetable',
+            autoDismissMs: 10_000,
+            primaryAction: {
+              label: 'Mark Done',
+              eventName: 'aether-task-complete',
+              detail: { taskId: task.id },
+            },
+            onClickEvent: { eventName: 'aether-open-dashboard-timetable' },
+          });
+        }
+
+        if (minsUntilDue > 0 && minsUntilDue < 24 * 60) {
+          const leadDelta = minsUntilDue - prefs.timetableLeadMinutes;
+          if (prefs.timetableLeadMinutes > 0 && leadDelta > 0) {
+            upcomingDelaysMs.push(leadDelta * 60_000 + 250);
+          }
+          upcomingDelaysMs.push(minsUntilDue * 60_000 + 250);
+        }
+      }
+
+      if (upcomingDelaysMs.length === 0) return null;
+      return Math.max(1000, Math.min(2_147_483_647, Math.min(...upcomingDelaysMs)));
+    };
+
+    let exactTimer: number | undefined;
+    const scheduleNext = () => {
+      if (exactTimer !== undefined) {
+        window.clearTimeout(exactTimer);
+        exactTimer = undefined;
+      }
+      const nextDelay = checkTimetableTaskReminders();
+      if (nextDelay !== null) {
+        exactTimer = window.setTimeout(scheduleNext, nextDelay);
+      }
+    };
+
+    scheduleNext();
+    const intervalId = window.setInterval(scheduleNext, 25_000);
+    const onRefresh = () => scheduleNext();
+    const onVisibility = () => {
+      if (!document.hidden) scheduleNext();
+    };
+    window.addEventListener(TIMETABLE_PAUSE_EVENT, onRefresh);
+    window.addEventListener(NOTIFICATION_PREFS_CHANGE_EVENT, onRefresh);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (exactTimer !== undefined) window.clearTimeout(exactTimer);
+      window.clearInterval(intervalId);
+      window.removeEventListener(TIMETABLE_PAUSE_EVENT, onRefresh);
+      window.removeEventListener(NOTIFICATION_PREFS_CHANGE_EVENT, onRefresh);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [
+    isAuthenticated,
+    notificationScheduleFeed.timetableSlots,
+    notificationScheduleFeed.tasks,
+  ]);
+
   const handleCloseMonthlyRecap = useCallback(() => {
     const key = getMonthlyRecapMonthKey(new Date());
     autoOpenedMonthlyRecapMonthRef.current = key;
@@ -13709,12 +14377,20 @@ export default function App() {
           isStageHidden={isOneNoteOpen || isGeminiWorkspaceOpen || isMetaverseEdit || activeTab === 'notebooklm' || isCreateModalOpen}
           autoHideOnTopEdge={activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen}
           isStudioMode={activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen}
-          workspaceMode={activeWorkspace?.mode === 'onenote-only' ? 'onenote-only' : 'full'}
+          workspaceMode={
+            activeWorkspace?.mode === 'onenote-only'
+              ? 'onenote-only'
+              : activeWorkspace?.mode === 'ide-only'
+              ? 'ide-only'
+              : 'full'
+          }
           activeWorkspaceId={activeWorkspace?.id || activeWorkspaceId}
           activeStudioSurface={
             pendingStudioSurface ??
             (activeWorkspace?.mode === 'onenote-only'
               ? 'onenote'
+              : activeWorkspace?.mode === 'ide-only'
+              ? 'notebooklm'
               : isGeminiWorkspaceOpen
               ? 'gemini'
               : isOneNoteOpen
@@ -13826,6 +14502,24 @@ export default function App() {
                       />
                     </Suspense>
                   </LazySectionBoundary>
+                ) : activeWorkspace?.mode === 'ide-only' ? (
+                  <LazySectionBoundary>
+                    <Suspense fallback={null}>
+                      <AetherIdeModal
+                        standalone={true}
+                        isOpen={true}
+                        onClose={handleBackToLibraryFromOneNote}
+                        workspaces={workspaces}
+                        activeWorkspaceId={activeWorkspace.id}
+                        workspaceName={activeWorkspace.name}
+                        onUpdateCodeBlock={handleUpdateCodeBlockLive}
+                        onCreateCodeBlock={handleCreateCodeBlockLive}
+                        onJumpToCodeBlockNote={handleJumpToCodeBlockNote}
+                        darkMode={darkMode}
+                        activePalette={activePalette}
+                      />
+                    </Suspense>
+                  </LazySectionBoundary>
                 ) : (
                   <LazySectionBoundary>
                     <Suspense fallback={null}>
@@ -13858,7 +14552,6 @@ export default function App() {
                         hasGeminiApiKey={hasGeminiApiKey}
                         onOpenSettings={handleOpenSettingsFromAi}
                         onSelectStudioSurface={handleSelectStudioSurface}
-                        onOpenIde={handleOpenIde}
                       />
                     </Suspense>
                   </LazySectionBoundary>
@@ -14076,7 +14769,9 @@ export default function App() {
         )}
 
       {/* FULLSCREEN ONENOTE WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED TRANSITIONS) */}
-      {activeWorkspace?.mode !== 'onenote-only' && oneNotePresence.shouldRender && (
+      {activeWorkspace?.mode !== 'onenote-only' &&
+        activeWorkspace?.mode !== 'ide-only' &&
+        oneNotePresence.shouldRender && (
         <LazySectionBoundary>
           <Suspense fallback={null}>
             <OneNoteWorkspace
@@ -14098,7 +14793,9 @@ export default function App() {
       )}
 
       {/* FULLSCREEN GEMINI WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED TRANSITIONS) */}
-      {geminiPresence.shouldRender && (
+      {activeWorkspace?.mode !== 'onenote-only' &&
+        activeWorkspace?.mode !== 'ide-only' &&
+        geminiPresence.shouldRender && (
         <LazySectionBoundary>
           <Suspense fallback={null}>
             <GeminiWorkspace
@@ -14240,6 +14937,7 @@ export default function App() {
               initialBlockId={ideModalState.blockId}
               onUpdateCodeBlock={handleUpdateCodeBlockLive}
               onCreateCodeBlock={handleCreateCodeBlockLive}
+              onJumpToCodeBlockNote={handleJumpToCodeBlockNote}
               darkMode={darkMode}
               activePalette={activePalette}
             />
@@ -14401,11 +15099,19 @@ export default function App() {
         }
         darkMode={darkMode}
         activePalette={activePalette}
-        workspaceMode={activeWorkspace?.mode === 'onenote-only' ? 'onenote-only' : 'full'}
+        workspaceMode={
+          activeWorkspace?.mode === 'onenote-only'
+            ? 'onenote-only'
+            : activeWorkspace?.mode === 'ide-only'
+            ? 'ide-only'
+            : 'full'
+        }
         activeSurface={
           pendingStudioSurface ??
           (activeWorkspace?.mode === 'onenote-only'
             ? 'onenote'
+            : activeWorkspace?.mode === 'ide-only'
+            ? 'notebooklm'
             : isGeminiWorkspaceOpen
             ? 'gemini'
             : isOneNoteOpen
@@ -14551,6 +15257,15 @@ export default function App() {
 
       {/* Toggleable Live FPS & Frame-Time Overlay */}
       <FpsOverlayHud darkMode={darkMode} accentColor={activePalette.primary} />
+
+      {/* Live Liquid Glass In-App Notification Toast Stack (Alarms, Timers, Reminders & Timetable Tasks) */}
+      {isAuthenticated && (
+        <AetherNotificationToastStack
+          activePalette={activePalette}
+          darkMode={darkMode}
+          lowEndMode={lowEndMode}
+        />
+      )}
     </div>
     </MotionConfig>
   );

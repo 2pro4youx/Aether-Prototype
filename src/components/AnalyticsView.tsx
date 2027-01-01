@@ -498,7 +498,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
       else if (log.targetContext === 'gemini') scores.gemini += 3;
     }
     for (const ws of workspaces) {
-      if (ws.mode === 'onenote-only') scores.onenote += 4;
+      if (ws.mode === 'onenote-only' || ws.mode === 'ide-only') scores.onenote += 4;
       const nbCount = (ws.notebooks || []).reduce(
         (acc, nb) =>
           acc +

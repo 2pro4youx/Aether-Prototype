@@ -19,6 +19,12 @@ import {
   formatReminderCountdown,
   parseReminderTimeExpression,
 } from '../utils/eclipseReminders';
+import {
+  NOTIFICATION_PERMISSION_CHANGE_EVENT,
+  ensureNotificationPermissionOnUserIntent,
+  getSystemNotificationPermission,
+  requestSystemNotificationPermission,
+} from '../utils/systemNotifications';
 
 interface EclipseRemindersPanelProps {
   reminders: EclipseReminder[];
@@ -77,7 +83,7 @@ export const EclipseRemindersPanel: React.FC<EclipseRemindersPanelProps> = ({
   const [recurrence, setRecurrence] = useState<'none' | 'daily' | 'weekdays'>('none');
   const [isComposerOpen, setIsComposerOpen] = useState<boolean>(reminders.length === 0);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
-    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+    getSystemNotificationPermission()
   );
 
   // Live 1-second tick for crisp tabular countdowns while viewing Reminders
@@ -86,7 +92,14 @@ export const EclipseRemindersPanel: React.FC<EclipseRemindersPanelProps> = ({
     const id = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
-    return () => window.clearInterval(id);
+    const syncPerm = () => setNotifPermission(getSystemNotificationPermission());
+    window.addEventListener(NOTIFICATION_PERMISSION_CHANGE_EVENT, syncPerm);
+    window.addEventListener('focus', syncPerm);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener(NOTIFICATION_PERMISSION_CHANGE_EVENT, syncPerm);
+      window.removeEventListener('focus', syncPerm);
+    };
   }, []);
 
   const dueReminders = useMemo(
@@ -114,13 +127,8 @@ export const EclipseRemindersPanel: React.FC<EclipseRemindersPanelProps> = ({
   );
 
   const handleRequestBrowserNotif = async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
-    try {
-      const perm = await Notification.requestPermission();
-      setNotifPermission(perm);
-    } catch {
-      // ignore
-    }
+    const perm = await requestSystemNotificationPermission();
+    setNotifPermission(perm);
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
@@ -128,6 +136,7 @@ export const EclipseRemindersPanel: React.FC<EclipseRemindersPanelProps> = ({
     if (!onCreateReminder) return;
     const cleanTitle = title.trim();
     if (!cleanTitle) return;
+    void ensureNotificationPermissionOnUserIntent();
 
     let triggerAt = nowMs + selectedMinutes * 60_000;
     if (mode === 'custom') {

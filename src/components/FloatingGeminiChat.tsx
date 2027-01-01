@@ -67,6 +67,7 @@ import {
   stripMarkdownForGlimpse,
 } from '../utils/eclipseReminders';
 import {
+  ECLIPSE_CLOCK_CHANGE_EVENT,
   EclipseClockAlarm,
   EclipseClockMilestoneAlert,
   EclipseClockPreferences,
@@ -77,6 +78,7 @@ import {
   computeNextAlarmTriggerAt,
   evaluateTimerAutomatedMilestone,
   formatAlarmTimeLabel,
+  formatClockDurationShort,
   formatClockTimerDigits,
   getStopwatchElapsedMs,
   getTimerRemainingMs,
@@ -85,6 +87,13 @@ import {
   playSoftTickOrAlarmChime,
   saveEclipseClockState,
 } from '../utils/eclipseClock';
+import {
+  dismissInAppNotificationByTag,
+  ensureNotificationPermissionOnUserIntent,
+  sendSystemNotification,
+  startAlarmRingLoop,
+  stopAlarmRingLoop,
+} from '../utils/systemNotifications';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
@@ -995,12 +1004,24 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       setClockState((prev) => {
         const next = typeof updater === 'function' ? updater(prev) : updater;
         clockStateRef.current = next;
-        saveEclipseClockState(next);
+        saveEclipseClockState(next, { source: 'floating-chat' });
         return next;
       });
     },
     []
   );
+
+  // Sync external clock mutations (e.g. dismissing or snoozing alarm from Notification Center / Toast Banner / background scheduler)
+  useEffect(() => {
+    const onClockChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ state?: EclipseClockState; source?: string }>).detail;
+      if (!detail || detail.source === 'floating-chat' || !detail.state) return;
+      clockStateRef.current = detail.state;
+      setClockState(detail.state);
+    };
+    window.addEventListener(ECLIPSE_CLOCK_CHANGE_EVENT, onClockChanged);
+    return () => window.removeEventListener(ECLIPSE_CLOCK_CHANGE_EVENT, onClockChanged);
+  }, []);
 
   const handleStartClockTimer = useCallback(
     (durationMs: number, label?: string) => {
@@ -1017,6 +1038,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         status: 'running',
         createdAt: now,
       };
+      void ensureNotificationPermissionOnUserIntent();
       updateClockState((prev) => ({
         ...prev,
         activeTool: 'timer',
@@ -1116,6 +1138,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const handleDeleteClockTimer = useCallback(
     (timerId: string) => {
       finalStretchEnteredRef.current.delete(timerId);
+      dismissInAppNotificationByTag(`aether-timer-${timerId}`);
       updateClockState((prev) => ({
         ...prev,
         timers: prev.timers.filter((t) => t.id !== timerId),
@@ -1197,6 +1220,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         nextTriggerAt,
         status: 'scheduled',
       };
+      void ensureNotificationPermissionOnUserIntent();
       updateClockState((prev) => ({
         ...prev,
         activeTool: 'alarm',
@@ -1210,6 +1234,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const handleToggleClockAlarm = useCallback(
     (alarmId: string) => {
       const now = Date.now();
+      stopAlarmRingLoop(alarmId);
       updateClockState((prev) => ({
         ...prev,
         alarms: prev.alarms.map((a) => {
@@ -1233,6 +1258,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const handleDismissClockAlarm = useCallback(
     (alarmId: string) => {
       const now = Date.now();
+      stopAlarmRingLoop(alarmId);
       updateClockState((prev) => ({
         ...prev,
         alarms: prev.alarms.map((a) => {
@@ -1249,16 +1275,42 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           return { ...a, enabled: false, status: 'off', nextTriggerAt: null, triggeredAt: undefined };
         }),
       }));
+      setActiveMilestoneAlert((prev) => (prev?.timerId === alarmId ? null : prev));
+    },
+    [updateClockState]
+  );
+
+  const handleSnoozeClockAlarm = useCallback(
+    (alarmId: string, minutes = 5) => {
+      const now = Date.now();
+      const snoozeMs = Math.max(1, Math.round(minutes)) * 60_000;
+      stopAlarmRingLoop(alarmId);
+      updateClockState((prev) => ({
+        ...prev,
+        alarms: prev.alarms.map((a) => {
+          if (a.id !== alarmId) return a;
+          return {
+            ...a,
+            enabled: true,
+            status: 'scheduled',
+            triggeredAt: undefined,
+            nextTriggerAt: now + snoozeMs,
+          };
+        }),
+      }));
+      setActiveMilestoneAlert((prev) => (prev?.timerId === alarmId ? null : prev));
     },
     [updateClockState]
   );
 
   const handleDeleteClockAlarm = useCallback(
     (alarmId: string) => {
+      stopAlarmRingLoop(alarmId);
       updateClockState((prev) => ({
         ...prev,
         alarms: prev.alarms.filter((a) => a.id !== alarmId),
       }));
+      setActiveMilestoneAlert((prev) => (prev?.timerId === alarmId ? null : prev));
     },
     [updateClockState]
   );
@@ -1286,7 +1338,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         if (rem <= 0) {
           mutated = true;
           finalStretchEnteredRef.current.delete(t.id);
-          playSoftTickOrAlarmChime('completed');
           nextMilestone = {
             id: `done-${t.id}-${now}`,
             timerId: t.id,
@@ -1297,16 +1348,27 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             createdAt: now,
             kind: 'completed',
           };
-          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-            try {
-              new Notification(`${t.label} Timer Done`, {
-                body: 'Eclipse timer completed.',
-                tag: `aether-timer-${t.id}`,
-              });
-            } catch {
-              // ignore notification restrictions
-            }
-          }
+          void sendSystemNotification({
+            category: 'timers',
+            title: `Timer Complete: ${t.label}`,
+            body: `${formatClockDurationShort(t.totalMs)} countdown finished.`,
+            tag: `aether-timer-${t.id}`,
+            dedupeKey: `timer-done:${t.id}:${t.startedAt ?? t.createdAt}`,
+            requireInteraction: true,
+            renotify: true,
+            badge: 'TIMER DONE',
+            sound: 'timer',
+            autoDismissMs: 14_000,
+            primaryAction: {
+              label: 'Clear Timer',
+              eventName: 'aether-clock-dismiss-timer',
+              detail: { timerId: t.id },
+            },
+            onClickEvent: {
+              eventName: 'aether-open-eclipse-clock',
+              detail: { subView: 'timer' },
+            },
+          });
           return {
             ...t,
             status: 'completed' as const,
@@ -1358,7 +1420,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         if (!a.enabled || a.status !== 'scheduled' || a.nextTriggerAt === null) return a;
         if (a.nextTriggerAt <= now + 450) {
           mutated = true;
-          playSoftTickOrAlarmChime('alarm');
+          startAlarmRingLoop(a.id);
+          const alarmTimeLabel = formatAlarmTimeLabel(
+            a.hour,
+            a.minute,
+            cur.preferences?.hourFormat || '12'
+          );
           nextMilestone = {
             id: `al-${a.id}-${now}`,
             timerId: a.id,
@@ -1369,16 +1436,33 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             createdAt: now,
             kind: 'alarm',
           };
-          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-            try {
-              new Notification(`Alarm: ${a.label}`, {
-                body: 'Eclipse alarm is ringing.',
-                tag: `aether-alarm-${a.id}`,
-              });
-            } catch {
-              // ignore
-            }
-          }
+          void sendSystemNotification({
+            category: 'alarms',
+            title: `Alarm: ${a.label}`,
+            body: `Set for ${alarmTimeLabel} · Ringing now`,
+            tag: `aether-alarm-${a.id}`,
+            dedupeKey: `alarm-ring:${a.id}:${a.nextTriggerAt}`,
+            requireInteraction: true,
+            renotify: true,
+            badge: 'ALARM',
+            urgent: true,
+            persistent: true,
+            sound: 'none',
+            primaryAction: {
+              label: 'Stop Alarm',
+              eventName: 'aether-clock-dismiss-alarm',
+              detail: { alarmId: a.id },
+            },
+            secondaryAction: {
+              label: 'Snooze 5m',
+              eventName: 'aether-clock-snooze-alarm',
+              detail: { alarmId: a.id, minutes: 5 },
+            },
+            onClickEvent: {
+              eventName: 'aether-open-eclipse-clock',
+              detail: { subView: 'alarm' },
+            },
+          });
           return {
             ...a,
             status: 'triggered' as const,
@@ -2251,13 +2335,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       setIsClockViewOpen(true);
       setIsOpen(true);
     };
+    const handleOpenClockView = (evt: Event) => {
+      const subView = (evt as CustomEvent<{ subView?: EclipseClockSubView }>).detail?.subView || 'hub';
+      setIsTucked(false);
+      setClockInitialSubView(subView);
+      setClockSubViewNonce((n) => n + 1);
+      setIsClockViewOpen(true);
+      setIsOpen(true);
+    };
     window.addEventListener(OPEN_ECLIPSE_WITH_PROMPT_EVENT, handleOpenWithPrompt);
     window.addEventListener(OPEN_ECLIPSE_ASSISTANT_EVENT, handleOpenAssistant);
     window.addEventListener('aether-open-eclipse-reminders', handleOpenReminders);
+    window.addEventListener('aether-open-eclipse-clock', handleOpenClockView);
     return () => {
       window.removeEventListener(OPEN_ECLIPSE_WITH_PROMPT_EVENT, handleOpenWithPrompt);
       window.removeEventListener(OPEN_ECLIPSE_ASSISTANT_EVENT, handleOpenAssistant);
       window.removeEventListener('aether-open-eclipse-reminders', handleOpenReminders);
+      window.removeEventListener('aether-open-eclipse-clock', handleOpenClockView);
     };
   }, []);
 
@@ -6054,6 +6148,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         }}
                         onToggleAlarm={handleToggleClockAlarm}
                         onDismissAlarm={handleDismissClockAlarm}
+                        onSnoozeAlarm={handleSnoozeClockAlarm}
                         onDeleteAlarm={handleDeleteClockAlarm}
                         onUpdatePreferences={(patch: Partial<EclipseClockPreferences>) =>
                           updateClockState((prev) => ({

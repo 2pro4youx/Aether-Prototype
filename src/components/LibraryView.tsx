@@ -621,14 +621,26 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     workspaces.forEach((ws) => {
       const alreadyExists = list.some((i) => i.id === `item-ws-${ws.id}` || i.workspaceId === ws.id);
       if (!alreadyExists) {
+        const isIdeOnly = ws.mode === 'ide-only';
+        const isOneNoteOnly = ws.mode === 'onenote-only';
         list.push({
           id: `item-ws-${ws.id}`,
           title: ws.name,
           type: 'workspace',
           folder: ws.folder || ASSORTED_FOLDER,
           updatedAt: ws.updatedAt,
-          tags: ['Workspace', 'Aether Studio', 'Aether-Note', 'Gemini'],
-          description: ws.description || 'Synchronized Aether Studio, Aether-Note & Gemini research suite.',
+          tags: isIdeOnly
+            ? ['Standalone IDE', 'VS Code', 'PTY']
+            : isOneNoteOnly
+            ? ['Standalone', 'Aether-Note']
+            : ['Workspace', 'Aether Studio', 'Aether-Note', 'Gemini'],
+          description:
+            ws.description ||
+            (isIdeOnly
+              ? 'Standalone Aether Liquid Glass VS Code workspace with integrated PTY terminal and live note code sync.'
+              : isOneNoteOnly
+              ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
+              : 'Synchronized Aether Studio, Aether-Note & Gemini research suite.'),
           star: Boolean(ws.starred),
           workspaceId: ws.id,
         });

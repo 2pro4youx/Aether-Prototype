@@ -34,6 +34,11 @@ import {
   resolveEffectiveTimeZone,
 } from '../utils/eclipseClock';
 import { formatReminderCountdown } from '../utils/eclipseReminders';
+import {
+  NOTIFICATION_PERMISSION_CHANGE_EVENT,
+  getSystemNotificationPermission,
+  requestSystemNotificationPermission,
+} from '../utils/systemNotifications';
 import { EclipseCircularClockPopup } from './EclipseCircularClockPopup';
 import { EclipseRadialClockDial } from './EclipseRadialClockDial';
 import { EclipseRemindersPanel } from './EclipseRemindersPanel';
@@ -84,6 +89,7 @@ interface EclipseClockStudioProps {
   ) => void;
   onToggleAlarm: (alarmId: string) => void;
   onDismissAlarm: (alarmId: string) => void;
+  onSnoozeAlarm?: (alarmId: string, minutes?: number) => void;
   onDeleteAlarm: (alarmId: string) => void;
   onUpdatePreferences?: (patch: Partial<EclipseClockPreferences>) => void;
   onBackToChat: () => void;
@@ -118,6 +124,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
   onAddAlarm,
   onToggleAlarm,
   onDismissAlarm,
+  onSnoozeAlarm,
   onDeleteAlarm,
   onUpdatePreferences,
   onBackToChat,
@@ -126,6 +133,19 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [tzQuery, setTzQuery] = useState<string>('');
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getSystemNotificationPermission()
+  );
+
+  useEffect(() => {
+    const syncPerm = () => setNotifPermission(getSystemNotificationPermission());
+    window.addEventListener(NOTIFICATION_PERMISSION_CHANGE_EVENT, syncPerm);
+    window.addEventListener('focus', syncPerm);
+    return () => {
+      window.removeEventListener(NOTIFICATION_PERMISSION_CHANGE_EVENT, syncPerm);
+      window.removeEventListener('focus', syncPerm);
+    };
+  }, []);
 
   // 12hr Radial Timer setup state (hours12: 0..11, minutes: 0..59)
   const [timerHours12, setTimerHours12] = useState<number>(0);
@@ -662,6 +682,16 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                 >
                   New
                 </button>
+              ) : notifPermission === 'default' ? (
+                <button
+                  type="button"
+                  onClick={() => void requestSystemNotificationPermission()}
+                  className={`px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${glassCardClass}`}
+                  title="Enable system alerts when timers finish"
+                >
+                  <BellRing className="w-3 h-3" style={{ color: activePalette.primary }} />
+                  <span>Alerts</span>
+                </button>
               ) : (
                 <span className="w-10" />
               )}
@@ -966,7 +996,19 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
               >
                 12hr Alarm
               </span>
-              <span className="w-12" />
+              {notifPermission === 'default' ? (
+                <button
+                  type="button"
+                  onClick={() => void requestSystemNotificationPermission()}
+                  className={`px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${glassCardClass}`}
+                  title="Enable system notifications for set alarms"
+                >
+                  <BellRing className="w-3 h-3" style={{ color: activePalette.primary }} />
+                  <span>Alerts</span>
+                </button>
+              ) : (
+                <span className="w-12" />
+              )}
             </div>
 
             <div className="flex-1 flex flex-col items-center justify-center py-2 gap-3">
@@ -1041,14 +1083,26 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {isTriggered ? (
-                            <button
-                              type="button"
-                              onClick={() => onDismissAlarm(al.id)}
-                              className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 cursor-pointer"
-                              style={{ backgroundColor: activePalette.primary }}
-                            >
-                              Stop
-                            </button>
+                            <>
+                              {onSnoozeAlarm && (
+                                <button
+                                  type="button"
+                                  onClick={() => onSnoozeAlarm(al.id, 5)}
+                                  className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer whitespace-nowrap ${glassCardClass}`}
+                                  title="Snooze 5 minutes"
+                                >
+                                  +5m
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onDismissAlarm(al.id)}
+                                className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 cursor-pointer whitespace-nowrap"
+                                style={{ backgroundColor: activePalette.primary }}
+                              >
+                                Stop
+                              </button>
+                            </>
                           ) : (
                             <button
                               type="button"

@@ -25,7 +25,22 @@ import {
   ShieldCheck,
   Kanban,
   ArrowRightCircle,
+  AlarmClock,
+  Timer,
+  BellRing,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import {
+  NOTIFICATION_PERMISSION_CHANGE_EVENT,
+  NOTIFICATION_PREFS_CHANGE_EVENT,
+  NotificationPrefs,
+  getNotificationPrefs,
+  getSystemNotificationPermission,
+  requestSystemNotificationPermission,
+  saveNotificationPrefs,
+  sendSystemNotification,
+} from '../utils/systemNotifications';
 import { EclipseMoonIcon } from './EclipseMoonIcon';
 import { useEclipseCycle } from '../utils/eclipseCycles';
 import {
@@ -61,7 +76,7 @@ export type NotificationTab = 'general' | 'timetable' | 'exams' | 'tasks' | 'boa
 export interface AppNotificationItem {
   id: string;
   tab?: NotificationTab;
-  kind: 'task' | 'exam' | 'calendar' | 'planner' | 'source' | 'activity' | 'feature' | 'timetable' | 'reminder' | 'board';
+  kind: 'task' | 'exam' | 'calendar' | 'planner' | 'source' | 'activity' | 'feature' | 'timetable' | 'reminder' | 'board' | 'alarm' | 'timer';
   iconKind?: 'low-end' | 'encrypted-aet' | 'monthly-recap';
   title: string;
   subtitle: string;
@@ -1782,6 +1797,24 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
       return latestDate ? { [latestDate]: true } : {};
     });
     const [minimizedChangelogIds, setMinimizedChangelogIds] = useState<Record<string, boolean>>({});
+    const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+      getSystemNotificationPermission()
+    );
+    const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(() => getNotificationPrefs());
+    const [isAlertsSettingsOpen, setIsAlertsSettingsOpen] = useState<boolean>(false);
+
+    useEffect(() => {
+      const syncPerm = () => setNotifPermission(getSystemNotificationPermission());
+      const syncPrefs = () => setNotifPrefs(getNotificationPrefs());
+      window.addEventListener(NOTIFICATION_PERMISSION_CHANGE_EVENT, syncPerm);
+      window.addEventListener(NOTIFICATION_PREFS_CHANGE_EVENT, syncPrefs);
+      window.addEventListener('focus', syncPerm);
+      return () => {
+        window.removeEventListener(NOTIFICATION_PERMISSION_CHANGE_EVENT, syncPerm);
+        window.removeEventListener(NOTIFICATION_PREFS_CHANGE_EVENT, syncPrefs);
+        window.removeEventListener('focus', syncPerm);
+      };
+    }, []);
 
     const areAllChangelogGroupsExpanded = useMemo(
       () =>
@@ -2166,7 +2199,11 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
         case 'task':
           return <CheckCircle2 className="w-3.5 h-3.5" />;
         case 'reminder':
-          return <Bell className="w-3.5 h-3.5" />;
+          return <BellRing className="w-3.5 h-3.5" />;
+        case 'alarm':
+          return <AlarmClock className="w-3.5 h-3.5" />;
+        case 'timer':
+          return <Timer className="w-3.5 h-3.5" />;
         case 'feature':
           if (item.iconKind === 'monthly-recap') {
             return (
@@ -2894,6 +2931,231 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                         </p>
                       </div>
                     </div>
+                  </div>
+
+                  {/* System Alerts, Timers, Timetable Tasks & Alarm Notification Controls */}
+                  <div
+                    className={`rounded-2xl border p-2.5 transition-colors ${
+                      darkMode
+                        ? 'bg-white/[0.04] border-white/10'
+                        : 'bg-white/80 border-slate-200/90'
+                    }`}
+                    style={
+                      notifPermission === 'default'
+                        ? { borderColor: `${activePalette.primary}55` }
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsAlertsSettingsOpen((v) => !v)}
+                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:opacity-85 transition"
+                        aria-expanded={isAlertsSettingsOpen}
+                      >
+                        <BellRing
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: activePalette.primary }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-bold truncate">
+                            {notifPermission === 'granted'
+                              ? notifPrefs.enabled
+                                ? 'Live Alerts Active'
+                                : 'Live Alerts Paused'
+                              : notifPermission === 'denied'
+                              ? 'Browser Alerts Blocked (In-App Active)'
+                              : 'Enable Timer, Alarm & Timetable Alerts'}
+                          </p>
+                          <p className={`text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                            Timers · Reminders · Alarms · Timetable ({notifPrefs.timetableLeadMinutes}m lead)
+                          </p>
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {notifPermission === 'default' && (
+                          <button
+                            type="button"
+                            onClick={() => void requestSystemNotificationPermission()}
+                            className="px-2.5 py-1 rounded-xl text-[10px] font-bold text-slate-950 cursor-pointer shadow-xs whitespace-nowrap"
+                            style={{
+                              background: activePalette.isSolid
+                                ? activePalette.primary
+                                : `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                            }}
+                          >
+                            Allow Alerts
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setIsAlertsSettingsOpen((v) => !v)}
+                          className={`p-1 rounded-lg transition cursor-pointer ${
+                            darkMode
+                              ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                              : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                          }`}
+                          aria-label="Configure alert preferences"
+                          title="Configure alerts"
+                        >
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                              isAlertsSettingsOpen ? 'rotate-0' : '-rotate-90'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+
+                    <AnimatePresence initial={false}>
+                      {isAlertsSettingsOpen && (
+                        <motion.div
+                          key="notif-prefs-drawer"
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.16, ease: 'easeOut' }}
+                          className={`overflow-hidden mt-2.5 pt-2.5 border-t space-y-2 ${
+                            darkMode ? 'border-white/10' : 'border-slate-200/80'
+                          }`}
+                        >
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {(
+                              [
+                                { key: 'timers', label: 'Timers' },
+                                { key: 'reminders', label: 'Reminders' },
+                                { key: 'timetableTasks', label: 'Timetable Tasks' },
+                                { key: 'alarms', label: 'Alarms' },
+                              ] as const
+                            ).map((opt) => {
+                              const active = notifPrefs.enabled && notifPrefs[opt.key];
+                              return (
+                                <button
+                                  key={opt.key}
+                                  type="button"
+                                  onClick={() =>
+                                    saveNotificationPrefs({
+                                      enabled: true,
+                                      [opt.key]: !notifPrefs[opt.key],
+                                    })
+                                  }
+                                  className={`px-2.5 py-1.5 rounded-xl border text-[10.5px] font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
+                                    active
+                                      ? darkMode
+                                        ? 'bg-white/[0.07] text-white'
+                                        : 'bg-white text-slate-950 shadow-2xs'
+                                      : darkMode
+                                      ? 'bg-white/[0.02] border-white/10 text-slate-400'
+                                      : 'bg-slate-50 border-slate-200 text-slate-500'
+                                  }`}
+                                  style={active ? { borderColor: `${activePalette.primary}60` } : undefined}
+                                >
+                                  <span className="truncate">{opt.label}</span>
+                                  <span
+                                    className="text-[9.5px] font-mono font-bold"
+                                    style={active ? { color: activePalette.primary } : undefined}
+                                  >
+                                    {active ? 'ON' : 'OFF'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                            <div className="flex items-center gap-1">
+                              <span className={`text-[10px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                                Timetable lead
+                              </span>
+                              {[5, 10, 15].map((mins) => {
+                                const selected = notifPrefs.timetableLeadMinutes === mins;
+                                return (
+                                  <button
+                                    key={mins}
+                                    type="button"
+                                    onClick={() => saveNotificationPrefs({ timetableLeadMinutes: mins })}
+                                    className={`px-1.5 py-0.5 rounded-md border text-[10px] font-mono tabular-nums cursor-pointer transition ${
+                                      selected
+                                        ? 'font-bold text-slate-950'
+                                        : darkMode
+                                        ? 'border-white/12 text-slate-300 hover:bg-white/10'
+                                        : 'border-slate-200 text-slate-600 hover:bg-slate-100'
+                                    }`}
+                                    style={
+                                      selected
+                                        ? {
+                                            backgroundColor: activePalette.primary,
+                                            borderColor: activePalette.primary,
+                                          }
+                                        : undefined
+                                    }
+                                  >
+                                    {mins}m
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  saveNotificationPrefs({ soundEnabled: !notifPrefs.soundEnabled })
+                                }
+                                className={`px-2 py-1 rounded-lg border text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition ${
+                                  darkMode
+                                    ? 'bg-white/[0.04] border-white/12 text-slate-200 hover:bg-white/10'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                }`}
+                                title="Toggle chime sounds"
+                              >
+                                {notifPrefs.soundEnabled ? (
+                                  <Volume2 className="w-3 h-3" style={{ color: activePalette.primary }} />
+                                ) : (
+                                  <VolumeX className="w-3 h-3" />
+                                )}
+                                <span>{notifPrefs.soundEnabled ? 'Sound On' : 'Muted'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (notifPermission === 'default') {
+                                    void requestSystemNotificationPermission().then(() => {
+                                      void sendSystemNotification({
+                                        category: 'reminders',
+                                        title: 'Aether Alerts Ready',
+                                        body: 'Timers, reminders, alarms, and timetable task alerts will notify you here.',
+                                        badge: 'TEST ALERT',
+                                        sound: 'reminder',
+                                        tag: 'aether-test-alert',
+                                      });
+                                    });
+                                  } else {
+                                    void sendSystemNotification({
+                                      category: 'reminders',
+                                      title: 'Aether Alerts Ready',
+                                      body: 'Timers, reminders, alarms, and timetable task alerts will notify you here.',
+                                      badge: 'TEST ALERT',
+                                      sound: 'reminder',
+                                      tag: 'aether-test-alert',
+                                    });
+                                  }
+                                }}
+                                className={`px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer transition ${
+                                  darkMode
+                                    ? 'bg-white/[0.04] border-white/12 text-slate-200 hover:bg-white/10'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                Test Alert
+                              </button>
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
 
                   {/* Active System Notices / Featured Highlights */}

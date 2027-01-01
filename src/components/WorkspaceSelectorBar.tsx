@@ -339,10 +339,21 @@ const WorkspaceStudioItem: React.FC<WorkspaceStudioItemProps> = React.memo(({
           }`}
         >
           <div className="flex items-center gap-2.5 md:gap-3 relative z-20">
-            {ws.mode !== 'onenote-only' ? (
+            {ws.mode === 'full' || !ws.mode ? (
               <span className="flex items-center gap-1" title="Exclusive sources in Aether Studio">
                 <BookOpen className="w-3 h-3" style={{ color: activePalette.primary }} />
                 <span>{ws.sources?.length || 0}</span>
+              </span>
+            ) : ws.mode === 'ide-only' ? (
+              <span
+                className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border"
+                style={{
+                  borderColor: 'rgba(56, 189, 248, 0.4)',
+                  color: '#38bdf8',
+                  backgroundColor: 'rgba(56, 189, 248, 0.14)',
+                }}
+              >
+                Standalone IDE
               </span>
             ) : (
               <span
@@ -360,7 +371,7 @@ const WorkspaceStudioItem: React.FC<WorkspaceStudioItemProps> = React.memo(({
               <FileText className="w-3 h-3 text-cyan-400" />
               <span>{ws.notebooks?.length || 0}</span>
             </span>
-            {ws.mode !== 'onenote-only' && (
+            {(ws.mode === 'full' || !ws.mode) && (
               <span className="flex items-center gap-1" title="Exclusive Gemini conversations">
                 <Bot className="w-3 h-3 text-emerald-400" />
                 <span>{ws.conversations?.length || 0}</span>
@@ -1013,13 +1024,27 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                           <span className={`text-xs hidden sm:inline relative z-20 font-medium ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
                             {displayGlimpseWorkspace.mode === 'onenote-only'
                               ? `${displayGlimpseWorkspace.notebooks?.length || 0} Aether-Note Books · ${displayGlimpseWorkspace.notebooks?.[0]?.sections?.length || 0} Sections`
+                              : displayGlimpseWorkspace.mode === 'ide-only'
+                              ? `Standalone Aether IDE · ${displayGlimpseWorkspace.notebooks?.reduce((acc, nb) => acc + nb.sections.reduce((sa, s) => sa + s.pages.reduce((pa, p) => pa + p.blocks.filter((b) => b.type === 'code').length, 0), 0), 0) || 0} Synced Code Files`
                               : `${displayGlimpseWorkspace.sources?.length || 0} Sources · ${displayGlimpseWorkspace.notebooks?.length || 0} Aether-Note Books · ${displayGlimpseWorkspace.conversations?.length || 0} Gemini Dialogs`}
                           </span>
                         </div>
 
                         {/* Miniature Layout Representation */}
                         <div className="flex items-center gap-2 relative z-20">
-                          {displayGlimpseWorkspace.mode !== 'onenote-only' && (
+                          {displayGlimpseWorkspace.mode === 'ide-only' ? (
+                            <div
+                              className={`px-3 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 relative z-20 shadow-xs ${
+                                darkMode ? 'bg-slate-900/80 text-sky-200' : 'bg-white/90 text-sky-800'
+                              }`}
+                              style={{ borderColor: 'rgba(56, 189, 248, 0.35)' }}
+                            >
+                              <span className="w-2 h-2 rounded-full shrink-0 bg-sky-400" />
+                              <span className="truncate max-w-[200px]">
+                                Aether IDE: Live VS Code + PTY
+                              </span>
+                            </div>
+                          ) : displayGlimpseWorkspace.mode !== 'onenote-only' && (
                             <div
                               className={`px-3 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 relative z-20 shadow-xs ${
                                 darkMode ? 'bg-slate-900/80 text-slate-200' : 'bg-white/90 text-slate-800'

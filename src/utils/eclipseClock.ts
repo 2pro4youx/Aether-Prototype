@@ -237,13 +237,95 @@ export function loadEclipseClockState(): EclipseClockState {
   }
 }
 
-export function saveEclipseClockState(state: EclipseClockState): void {
+export function saveEclipseClockState(
+  state: EclipseClockState,
+  options?: { silent?: boolean; source?: string }
+): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(ECLIPSE_CLOCK_STORAGE_KEY, JSON.stringify(state));
   } catch {
     // Ignore storage quota errors
   }
+  if (!options?.silent) {
+    window.dispatchEvent(
+      new CustomEvent<{ state: EclipseClockState; source?: string }>(ECLIPSE_CLOCK_CHANGE_EVENT, {
+        detail: { state, source: options?.source },
+      })
+    );
+  }
+}
+
+export function dismissEclipseAlarmInStorage(alarmId: string, source = 'app'): EclipseClockState {
+  const cur = loadEclipseClockState();
+  const now = Date.now();
+  const next: EclipseClockState = {
+    ...cur,
+    alarms: cur.alarms.map((a) => {
+      if (a.id !== alarmId) return a;
+      if (a.recurrence !== 'once') {
+        return {
+          ...a,
+          enabled: true,
+          status: 'scheduled',
+          triggeredAt: undefined,
+          nextTriggerAt: computeNextAlarmTriggerAt(a.hour, a.minute, a.recurrence, now + 60_000),
+        };
+      }
+      return { ...a, enabled: false, status: 'off', nextTriggerAt: null, triggeredAt: undefined };
+    }),
+  };
+  saveEclipseClockState(next, { source });
+  return next;
+}
+
+export function snoozeEclipseAlarmInStorage(
+  alarmId: string,
+  minutes = 5,
+  source = 'app'
+): EclipseClockState {
+  const cur = loadEclipseClockState();
+  const now = Date.now();
+  const snoozeMs = Math.max(1, Math.round(minutes)) * 60_000;
+  const next: EclipseClockState = {
+    ...cur,
+    alarms: cur.alarms.map((a) => {
+      if (a.id !== alarmId) return a;
+      return {
+        ...a,
+        enabled: true,
+        status: 'scheduled',
+        triggeredAt: undefined,
+        nextTriggerAt: now + snoozeMs,
+      };
+    }),
+  };
+  saveEclipseClockState(next, { source });
+  return next;
+}
+
+export function dismissCompletedTimerInStorage(timerId: string, source = 'app'): EclipseClockState {
+  const cur = loadEclipseClockState();
+  const next: EclipseClockState = {
+    ...cur,
+    timers: cur.timers.filter((t) => t.id !== timerId),
+  };
+  saveEclipseClockState(next, { source });
+  return next;
+}
+
+export function formatClockDurationShort(ms: number): string {
+  const totalSecs = Math.max(1, Math.round(ms / 1000));
+  const hrs = Math.floor(totalSecs / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  const secs = totalSecs % 60;
+  if (hrs > 0) {
+    return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+  }
+  if (mins > 0) {
+    return secs > 0 && mins < 5 ? `${mins}m ${secs}s` : `${mins}m`;
+  }
+  return `${secs}s`;
 }
 
 export function getTimerRemainingMs(timer: EclipseClockTimer, nowMs = Date.now()): number {

@@ -26,7 +26,7 @@ interface MobileWorkspaceSwipeControllerProps {
   blocked?: boolean;
   darkMode: boolean;
   activePalette: ColorPalette;
-  workspaceMode: 'full' | 'onenote-only';
+  workspaceMode: 'full' | 'onenote-only' | 'ide-only';
   activeSurface: StudioSurface;
   geminiName?: string;
   eclipseName?: string;
@@ -191,11 +191,15 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
   const guideOpenedOnceRef = useRef(false);
 
   const surfaceOrder: StudioSurface[] =
-    workspaceMode === 'onenote-only' ? ['onenote'] : ['gemini', 'notebooklm', 'onenote'];
+    workspaceMode === 'onenote-only'
+      ? ['onenote']
+      : workspaceMode === 'ide-only'
+      ? ['notebooklm']
+      : ['gemini', 'notebooklm', 'onenote'];
 
   const guideSlides = useMemo<GuideSlideId[]>(() => {
     const slides: GuideSlideId[] = [];
-    if (workspaceMode !== 'onenote-only') {
+    if (workspaceMode === 'full') {
       slides.push('horizontal');
     }
     if (onOpenEclipse) {
@@ -398,7 +402,7 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
         (!blockedInput && !hasScrollableVerticalRoomDown(target));
 
       allowHorizontalBase =
-        latestRef.current.workspaceMode !== 'onenote-only' &&
+        latestRef.current.workspaceMode === 'full' &&
         (onSwipeHeader || !blockedInput);
     };
 
